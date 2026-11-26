@@ -19,10 +19,13 @@ const FoldContext = createContext<{ open: boolean; toggle: () => void }>({
 
 export function Collapsible({
   as: Tag = 'div',
+  id,
   className = '',
   children,
 }: {
   as?: 'div' | 'section' | 'article'
+  /** Anchor target, so a list elsewhere on the page can jump to this card. */
+  id?: string
   className?: string
   children: React.ReactNode
 }) {
@@ -30,7 +33,7 @@ export function Collapsible({
 
   return (
     <FoldContext.Provider value={{ open, toggle: () => setOpen((v) => !v) }}>
-      <Tag data-collapsed={open ? undefined : ''} className={'group/fold ' + className}>
+      <Tag id={id} data-collapsed={open ? undefined : ''} className={'group/fold ' + className}>
         {children}
       </Tag>
     </FoldContext.Provider>

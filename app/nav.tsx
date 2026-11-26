@@ -27,6 +27,7 @@ const MODULE_ICONS: Record<string, IconName> = {
   '/m/sdk-release': 'package',
   '/m/releases': 'rocket',
   '/m/code-review': 'pull-request',
+  '/m/csv-import': 'file-up',
 }
 
 export function Nav({

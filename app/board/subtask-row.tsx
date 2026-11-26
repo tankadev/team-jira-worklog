@@ -142,7 +142,10 @@ export function SubtaskRow({
   }
 
   const today = subtask.loggedTodaySeconds;
-  const total = subtask.timeSpentSeconds;
+  /** Yours, all time — the board's "đã log / chưa log" is about your own hours. */
+  const total = subtask.myLoggedSeconds;
+  /** Everyone's, from Jira's `timespent` — shown only when it differs from yours. */
+  const teamTotal = subtask.timeSpentSeconds;
   const hygiene = issueHygiene(subtask, team);
   /**
    * The day on screen is after the due date of a task already marked Done.
@@ -178,10 +181,19 @@ export function SubtaskRow({
    * hours look missing). "Mở rộng" opens the full row for a late fix. Never folded
    * while it carries the after-due warning: that one is a problem to act on.
    */
+  /**
+   * Finished with nothing logged — almost always a forgotten log rather than
+   * free work. Kept unfolded for the same reason as `badLogDate`: folding it
+   * would hide the one row that still needs something done to it.
+   */
+  const doneUnlogged =
+    statusTone(subtask.statusName) === "done" && total === 0;
+
   const folded =
     statusTone(subtask.statusName) === "done" &&
     !expanded &&
     !badLogDate &&
+    !doneUnlogged &&
     !open &&
     !calendarOpen;
 
@@ -249,7 +261,9 @@ export function SubtaskRow({
         // scanning the list, which is how a row this wide is actually read.
         (badLogDate
           ? "border-l-2 border-l-warn bg-warn-soft/40 hover:bg-warn-soft/60"
-          : "hover:bg-surface-2/60")
+          : doneUnlogged
+            ? "border-l-2 border-l-crit bg-crit-soft/30 hover:bg-crit-soft/50"
+            : "hover:bg-surface-2/60")
       }
     >
       {/* Two tiers instead of one crowded line. The summary — what a task is
@@ -325,7 +339,7 @@ export function SubtaskRow({
               issueKey={subtask.key}
               value={subtask.storyPoints}
               budgets={budgets}
-              spentSeconds={total}
+              spentSeconds={teamTotal}
             />
 
             {/* Hover for the days this task was logged on; click for the
@@ -354,8 +368,16 @@ export function SubtaskRow({
                   <b className="font-mono font-semibold text-ink-2">
                     {formatDuration(total)}
                   </b>
+                  {teamTotal > total && (
+                    <span
+                      title={`Cả team đã log ${formatDuration(teamTotal)} trên ${subtask.key}, trong đó bạn ${formatDuration(total)}`}
+                      className="ml-1 opacity-70"
+                    >
+                      (cả team {formatDuration(teamTotal)})
+                    </span>
+                  )}
                 </>
-              ) : (
+              ) : doneUnlogged ? null : (
                 "Chưa log giờ"
               )}
             </span>
@@ -373,9 +395,17 @@ export function SubtaskRow({
                 ⚠ log {badLogDate.slice(8)}/{badLogDate.slice(5, 7)} · sau due
               </span>
             )}
-            {loggedButTodo(total, subtask.statusName) && (
+            {doneUnlogged && (
               <span
-                title={`${subtask.key} đã log ${formatDuration(total)} nhưng vẫn đang To Do — nhớ chuyển trạng thái`}
+                title={`${subtask.key} đã Done nhưng chưa có giờ nào được log — bấm + Log để log bù`}
+                className="badge bg-crit-soft text-crit"
+              >
+                ⚠ Done chưa log
+              </span>
+            )}
+            {loggedButTodo(teamTotal, subtask.statusName) && (
+              <span
+                title={`${subtask.key} đã log ${formatDuration(teamTotal)} nhưng vẫn đang To Do — nhớ chuyển trạng thái`}
                 className="badge bg-warn-soft text-warn"
               >
                 ⚠ vẫn To Do

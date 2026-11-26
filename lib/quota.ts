@@ -10,7 +10,11 @@ import { type WorkSchedule, isWeekend } from './time'
  * Pure and free of server imports so both the board and its panels can use it.
  */
 
-export type DayOffKind = 'full' | 'morning' | 'afternoon'
+/**
+ * `holiday` is a public or company holiday: owed nothing, exactly like `full`,
+ * but labelled apart so a day nobody worked is not mistaken for leave taken.
+ */
+export type DayOffKind = 'full' | 'holiday' | 'morning' | 'afternoon'
 
 export interface QuotaRules {
   /** Hours expected on a normal working day. */
@@ -62,7 +66,7 @@ export function quotaForDate(date: string, rules: QuotaRules): number {
   if (isWeekend(date) && !rules.weekendCounts) return 0
 
   const off = rules.daysOff[date]
-  if (off === 'full') return 0
+  if (off === 'full' || off === 'holiday') return 0
   if (off === 'morning' || off === 'afternoon') {
     // Read off the clock, not halved. The daily setting still governs a whole
     // day, because a workplace may well expect fewer hours than its own opening
@@ -122,12 +126,14 @@ export function isDayOff(date: string, rules: QuotaRules): boolean {
 
 export const DAY_OFF_LABEL: Record<DayOffKind, string> = {
   full: 'Nghỉ cả ngày',
+  holiday: 'Nghỉ lễ',
   morning: 'Nghỉ sáng',
   afternoon: 'Nghỉ chiều',
 }
 
 export const DAY_OFF_SHORT: Record<DayOffKind, string> = {
   full: 'nghỉ',
+  holiday: 'nghỉ lễ',
   morning: 'nghỉ sáng',
   afternoon: 'nghỉ chiều',
 }

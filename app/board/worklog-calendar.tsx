@@ -11,6 +11,7 @@ import {
   updateWorklogHoursAction,
 } from '@/app/actions'
 import { type DayStatus, dayStatus, dayStatusText, monthGrid, shiftMonth } from '@/lib/calendar-grid'
+import { DAY_OFF_SHORT, type DayOffKind } from '@/lib/quota'
 import { formatClock, formatDuration } from '@/lib/time'
 
 import { Spinner } from '../spinner'
@@ -23,7 +24,7 @@ interface CalendarDay {
   date: string
   seconds: number
   quotaHours: number
-  dayOff: 'full' | 'morning' | 'afternoon' | null
+  dayOff: DayOffKind | null
   weekend: boolean
 }
 interface CalendarEntry {
@@ -510,7 +511,7 @@ export function WorklogCalendarDialog({
                       {Number(d.date.slice(8))}
                     </span>
                     <span className={'ml-auto hidden font-mono text-micro font-semibold sm:inline ' + STATUS_TEXT[status]} title={dayStatusText(d.seconds, d.quotaHours)}>
-                      {d.quotaHours > 0 ? `${hours(d.seconds)}/${d.quotaHours}h` : d.seconds ? `${hours(d.seconds)}h` : d.dayOff ? 'nghỉ' : ''}
+                      {d.quotaHours > 0 ? `${hours(d.seconds)}/${d.quotaHours}h` : d.seconds ? `${hours(d.seconds)}h` : d.dayOff ? DAY_OFF_SHORT[d.dayOff] : ''}
                     </span>
                   </div>
                   <div className="h-1 overflow-hidden rounded-full bg-line">

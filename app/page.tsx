@@ -7,7 +7,7 @@ import { getProjectMeta } from '@/lib/jira/meta'
 import { type SprintTask, summarisePoints } from '@/lib/jira/types'
 import { getSprints } from '@/lib/jira/sprints'
 import { sprintForDate } from '@/lib/sprint-window'
-import { getWorklogs, sumByDate, sumByIssue } from '@/lib/jira/worklog'
+import { getWorklogs, myLoggedSecondsByIssue, sumByDate, sumByIssue } from '@/lib/jira/worklog'
 import { listDaysOff } from '@/lib/days-off'
 import { type QuotaRules, quotaForDate } from '@/lib/quota'
 import { SETTING_KEYS, getSetting, getTeamScope, getWorkSchedule } from '@/lib/settings'
@@ -25,6 +25,7 @@ import { ParentGroup } from './board/parent-group'
 import { PendingTasks } from './board/pending-tasks'
 import { PointsPanel } from './board/points-panel'
 import { SprintPanel } from './board/sprint-panel'
+import { UnloggedPanel } from './board/unlogged-panel'
 import { WeekPanel } from './board/week-panel'
 
 /**
@@ -157,8 +158,24 @@ async function boardPage(props: PageProps<'/'>) {
     if (!prev || e.date > prev) lastLogByIssue.set(e.issueKey, e.date)
   }
 
+  // Your own hours on each subtask, all time — "chưa log" on the board means
+  // you never logged on it, not that nobody did. Keys seen in the window above
+  // count as logged even if Jira's index hasn't caught up with them yet.
+  const myLogged = await myLoggedSecondsByIssue(
+    board.flatMap((g) => g.subtasks.map((s) => s.key)),
+    me.accountId,
+    lastLogByIssue.keys(),
+  )
+
+  const byIssueWindow = sumByIssue(week.entries)
   for (const group of board) {
     for (const st of group.subtasks) {
+      // Never below what the window fetch saw: the per-issue read can lag a
+      // just-written entry the window read already reconciled.
+      st.myLoggedSeconds = Math.max(
+        myLogged.get(st.key) ?? 0,
+        byIssueWindow.get(st.key) ?? 0,
+      )
       st.loggedTodaySeconds = byIssueToday.get(st.key) ?? 0
       st.lastLogDate = lastLogByIssue.get(st.key) ?? null
     }
@@ -409,6 +426,10 @@ async function boardPage(props: PageProps<'/'>) {
           dayOff={rules.daysOff[date] ?? null}
           entries={todaysEntries.map((e) => ({ key: e.issueKey, seconds: e.timeSpentSeconds }))}
         />
+
+        {/* Before the day-by-day panel: "a day is short" is fixed by logging
+            somewhere, and this is the list of where. */}
+        <UnloggedPanel parents={visibleBoard} />
 
         {showPoints && selectedSprint && (
           <PointsPanel

@@ -13,6 +13,20 @@ export interface WorklogEntry {
   /** Local date the entry belongs to, YYYY-MM-DD. */
   date: string
   comment?: string
+  /** The parent task, when the issue is a subtask. Never the epic of a standard issue. */
+  parentKey?: string | null
+  parentSummary?: string | null
+}
+
+/** Parent task of a subtask; null for a standard issue, whose `parent` is its epic. */
+function parentOf(issue: JiraIssue): { parentKey: string | null; parentSummary: string | null } {
+  if (!issue.fields.issuetype?.subtask || !issue.fields.parent) {
+    return { parentKey: null, parentSummary: null }
+  }
+  return {
+    parentKey: issue.fields.parent.key,
+    parentSummary: issue.fields.parent.fields?.summary ?? null,
+  }
 }
 
 interface RawWorklog {
@@ -76,7 +90,8 @@ export async function getWorklogs(
     ` AND worklogDate >= "${fromDate}" AND worklogDate <= "${toDate}"` +
     ` ORDER BY updated DESC`
 
-  const issues = await searchJql<JiraIssue>(jql, ['summary'], {
+  // `parent` and `issuetype` let the daily report group entries under their task.
+  const issues = await searchJql<JiraIssue>(jql, ['summary', 'parent', 'issuetype'], {
     limit: 200,
     reconcileIssues: reconcileIds,
     // The placement query (it passes `alwaysInclude`) decides where the next
@@ -90,7 +105,7 @@ export async function getWorklogs(
   if (extra.length) {
     const found = await searchJql<JiraIssue>(
       `key in (${extra.map((k) => `"${escapeJql(k)}"`).join(',')})`,
-      ['summary'],
+      ['summary', 'parent', 'issuetype'],
       { limit: extra.length },
     )
     issues.push(...found)
@@ -117,6 +132,7 @@ export async function getWorklogs(
           id: w.id,
           issueKey: issue.key,
           issueSummary: issue.fields.summary ?? '',
+          ...parentOf(issue),
           timeSpentSeconds: w.timeSpentSeconds ?? 0,
           started: w.started!,
           date: localDate(w.started!, tz),
@@ -129,6 +145,63 @@ export async function getWorklogs(
   // every later entry an hour down the clock.
   const seen = new Set<string>()
   return entries.flat().filter((e) => !seen.has(e.id) && seen.add(e.id))
+}
+
+/**
+ * All-time seconds this user logged on each of `keys`, keyed by issue key.
+ * Issues the user never logged on are left out of the map.
+ *
+ * Jira's `timespent` counts everyone, so a subtask a teammate logged an hour on
+ * would read as "logged" to the person it is assigned to. Same two passes as
+ * {@link getWorklogs}: JQL narrows to the issues this user ever logged on, then
+ * only those have their worklogs read and summed by author — an issue with no
+ * worklog of theirs costs nothing.
+ *
+ * `alsoLogged` takes keys already known to carry this user's time (from the
+ * window fetch). `worklogAuthor` is an index query, so a first log written a
+ * moment ago can be missing from it; without these the task just logged would
+ * still be listed as unlogged.
+ */
+export async function myLoggedSecondsByIssue(
+  keys: string[],
+  accountId: string,
+  alsoLogged: Iterable<string> = [],
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>()
+  const wanted = new Set(keys)
+  if (!wanted.size) return out
+
+  const logged = new Set<string>()
+  for (const k of alsoLogged) if (wanted.has(k)) logged.add(k)
+
+  const CHUNK = 50
+  const all = [...wanted]
+  const found = await Promise.all(
+    Array.from({ length: Math.ceil(all.length / CHUNK) }, (_, i) =>
+      searchJql<JiraIssue>(
+        `key in (${all
+          .slice(i * CHUNK, (i + 1) * CHUNK)
+          .map((k) => `"${escapeJql(k)}"`)
+          .join(',')}) AND worklogAuthor = currentUser()`,
+        ['summary'],
+        { limit: CHUNK },
+      ),
+    ),
+  )
+  for (const issue of found.flat()) logged.add(issue.key)
+
+  await Promise.all(
+    [...logged].map(async (key) => {
+      const res = await jiraFetch<{ worklogs?: RawWorklog[] }>(
+        `/rest/api/3/issue/${encodeURIComponent(key)}/worklog?maxResults=5000`,
+      )
+      const seconds = (res.worklogs ?? [])
+        .filter((w) => w.author?.accountId === accountId)
+        .reduce((n, w) => n + (w.timeSpentSeconds ?? 0), 0)
+      if (seconds > 0) out.set(key, seconds)
+    }),
+  )
+  return out
 }
 
 /**

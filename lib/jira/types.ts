@@ -16,6 +16,11 @@ export interface BoardSubtask {
   storyPoints: number | null;
   /** Total logged by everyone, all time — Jira's own `timespent`. */
   timeSpentSeconds: number;
+  /**
+   * Logged by this user, all time — what "đã log / chưa log" on the board means.
+   * Filled in by the page after the board is fetched; 0 until then.
+   */
+  myLoggedSeconds: number;
   /** Logged by this user on the selected day; filled in by the worklog pass. */
   loggedTodaySeconds: number;
   /**

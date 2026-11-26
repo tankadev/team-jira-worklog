@@ -17,5 +17,11 @@ export async function loadTodayCandidates(
   return open
     .map((t) => ({ ...t, tone: statusTone(t.statusName) }))
     .sort((a, b) => TONE_ORDER[a.tone] - TONE_ORDER[b.tone])
-    .map((t) => ({ key: t.key, summary: t.summary, statusName: t.statusName }))
+    .map((t) => ({
+      key: t.key,
+      summary: t.summary,
+      statusName: t.statusName,
+      parentKey: t.parentKey,
+      parentSummary: t.parentSummary,
+    }))
 }

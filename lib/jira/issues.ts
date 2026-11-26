@@ -321,6 +321,7 @@ export async function getBoard(query: BoardQuery = {}): Promise<BoardParent[]> {
       ? num(issue.fields[meta.storyPointsFieldId])
       : null,
     timeSpentSeconds: issue.fields.timespent ?? 0,
+    myLoggedSeconds: 0,
     loggedTodaySeconds: 0,
     lastLogDate: null,
     created: ms(issue.fields.created),
@@ -711,7 +712,15 @@ export async function getSprintTasks(
 export async function getOpenSubtasks(
   sprintId: number | null,
   { fresh = false }: { fresh?: boolean } = {},
-): Promise<Array<{ key: string; summary: string; statusName: string }>> {
+): Promise<
+  Array<{
+    key: string;
+    summary: string;
+    statusName: string;
+    parentKey: string | null;
+    parentSummary: string | null;
+  }>
+> {
   if (!sprintId) return [];
   const projectKey = requireProjectKey();
   const parentKeys = await sprintParentKeys(sprintId, projectKey, fresh);
@@ -748,6 +757,8 @@ export async function getOpenSubtasks(
     key: i.key,
     summary: i.fields.summary ?? "",
     statusName: i.fields.status?.name ?? "",
+    parentKey: i.fields.parent?.key ?? null,
+    parentSummary: i.fields.parent?.fields?.summary ?? null,
   }));
 }
 

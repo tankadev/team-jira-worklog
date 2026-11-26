@@ -3,7 +3,9 @@
 import { useSearchParams } from 'next/navigation'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { DAY_OFF_LABEL, type DayOffKind } from '@/lib/quota'
 import { type ReportIssue, renderReport } from '@/lib/report'
+import { type TreeGroup, type TreeItem, groupByParent, pickedLines } from '@/lib/report-tree'
 import { statusStyle } from '@/lib/status-style'
 import { formatDateVi, formatDuration } from '@/lib/time'
 
@@ -14,6 +16,8 @@ export interface TodayCandidate {
   key: string
   summary: string
   statusName: string
+  parentKey?: string | null
+  parentSummary?: string | null
 }
 
 /** What the user ticked for one report day, kept so a reload does not lose it. */
@@ -22,6 +26,13 @@ interface Picks {
   skip: string[]
   today: string[]
   off: boolean
+  /**
+   * Parent tasks ticked in each block. A ticked parent is written as one line
+   * standing for its whole group; its children are then not listed. Optional:
+   * picks saved before the tree existed have none.
+   */
+  prevParents?: string[]
+  todayParents?: string[]
 }
 
 /**
@@ -46,6 +57,8 @@ export function ReportOutput({
   date,
   prevDate,
   prevDayOff,
+  earlierDate,
+  earlierIssues,
   displayName,
   sprintName,
   sprintId,
@@ -60,8 +73,14 @@ export function ReportOutput({
   date: string
   /** The last working day before it — what "Previous day" covers. */
   prevDate: string
-  /** prevDate is marked as leave in the app. */
-  prevDayOff: boolean
+  /** How prevDate is marked as leave in the app, if it is. */
+  prevDayOff: DayOffKind | null
+  /**
+   * The day worked before prevDate, when prevDate was a whole day off with
+   * nothing logged. Its work replaces the "Off" line once Off is unticked.
+   */
+  earlierDate: string | null
+  earlierIssues: ReportIssue[]
   displayName?: string
   sprintName?: string
   sprintId: number | null
@@ -146,12 +165,25 @@ export function ReportOutput({
 
   const skip = new Set(picks.skip)
   const today = new Set(picks.today)
-  const selectedPrev = previousIssues.filter((i) => !skip.has(i.key))
-  const selectedToday = todayCandidates.filter((t) => today.has(t.key))
+  const prevParents = new Set(picks.prevParents ?? [])
+  const todayParents = new Set(picks.todayParents ?? [])
+
   const noPrevLogs = previousIssues.length === 0
+  // Off unticked on a day off with nothing logged: "Previous day" reports the
+  // last day actually worked instead. The skip/parent picks are keyed by issue,
+  // and the day off has none of its own, so they carry over unchanged.
+  const useEarlier = noPrevLogs && !picks.off && earlierDate !== null && earlierIssues.length > 0
+  const reportedIssues = useEarlier ? earlierIssues : previousIssues
+  const reportedDate = useEarlier ? earlierDate : prevDate
+
+  const prevGroups = groupByParent(reportedIssues)
+  const todayGroups = groupByParent(todayCandidates.map((t) => ({ ...t, seconds: 0 })))
+
+  const selectedPrev = pickedLines(prevGroups, (k) => !skip.has(k), (k) => prevParents.has(k))
+  const selectedToday = pickedLines(todayGroups, (k) => today.has(k), (k) => todayParents.has(k))
 
   const body = renderReport(template, {
-    date: prevDate,
+    date: reportedDate,
     reportDate: date,
     issues: selectedPrev,
     totalSeconds: selectedPrev.reduce((n, i) => n + i.seconds, 0),
@@ -159,7 +191,7 @@ export function ReportOutput({
     displayName,
     sprintName,
     showKey,
-    todayIssues: selectedToday.map((t) => ({ key: t.key, summary: t.summary, seconds: 0 })),
+    todayIssues: selectedToday,
   })
 
   const shown = edit?.text ?? body
@@ -203,6 +235,20 @@ export function ReportOutput({
     update({ ...picks, skip: [...next] })
   }
 
+  function togglePrevParent(key: string) {
+    const next = new Set(prevParents)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    update({ ...picks, prevParents: [...next] })
+  }
+
+  function toggleTodayParent(key: string) {
+    const next = new Set(todayParents)
+    if (next.has(key)) next.delete(key)
+    else next.add(key)
+    update({ ...picks, todayParents: [...next] })
+  }
+
   function toggleToday(key: string) {
     const next = new Set(today)
     if (next.has(key)) next.delete(key)
@@ -210,6 +256,22 @@ export function ReportOutput({
     // Kept in the candidates' own order, so the report lists them the same way.
     update({ ...picks, today: todayCandidates.filter((t) => next.has(t.key)).map((t) => t.key) })
   }
+
+  const prevTree = (
+    <PickTree
+      groups={prevGroups}
+      itemOn={(k) => !skip.has(k)}
+      parentOn={(k) => prevParents.has(k)}
+      onItem={togglePrev}
+      onParent={togglePrevParent}
+      parentTail={(g) => (
+        <span className="mt-px shrink-0 font-mono text-caption text-ink-3">{formatDuration(g.seconds)}</span>
+      )}
+      itemTail={(i) => (
+        <span className="mt-px shrink-0 font-mono text-caption text-ink-3">{formatDuration(i.seconds)}</span>
+      )}
+    />
+  )
 
   async function copy() {
     try {
@@ -267,13 +329,18 @@ export function ReportOutput({
           <PickGroup
             title="Previous day"
             sub={formatDateVi(prevDate)}
-            count={noPrevLogs ? undefined : `${selectedPrev.length}/${previousIssues.length}`}
+            count={noPrevLogs && !useEarlier ? undefined : `${selectedPrev.length} dòng`}
             onAll={
-              noPrevLogs
+              noPrevLogs && !useEarlier
                 ? undefined
-                : (on) => update({ ...picks, skip: on ? [] : previousIssues.map((i) => i.key) })
+                : (on) =>
+                    update({
+                      ...picks,
+                      skip: on ? [] : reportedIssues.map((i) => i.key),
+                      prevParents: [],
+                    })
             }
-            allOn={selectedPrev.length === previousIssues.length}
+            allOn={skip.size === 0 && prevParents.size === 0}
           >
             {noPrevLogs ? (
               <>
@@ -282,37 +349,54 @@ export function ReportOutput({
                 </PickRow>
                 <p className="px-2 pt-1 text-small leading-relaxed text-ink-3">
                   {prevDayOff
-                    ? 'Ngày này đã đánh dấu nghỉ.'
+                    ? `Ngày này đã đánh dấu ${DAY_OFF_LABEL[prevDayOff].toLowerCase()}.`
                     : 'Không có worklog nào ngày này.'}{' '}
-                  Bỏ chọn nếu không muốn ghi Off.
+                  {earlierDate && earlierIssues.length > 0
+                    ? `Bỏ chọn Off để ghi công việc ngày làm việc trước đó (${formatDateVi(earlierDate)}).`
+                    : 'Bỏ chọn nếu không muốn ghi Off.'}
                 </p>
+                {useEarlier && (
+                  <div className="mt-2 border-t border-line pt-1.5">
+                    <div className="px-2 pb-1 text-small text-ink-3">
+                      Công việc ngày {formatDateVi(earlierDate)}
+                    </div>
+                    {prevTree}
+                  </div>
+                )}
               </>
             ) : (
-              previousIssues.map((i) => (
-                <PickRow key={i.key} checked={!skip.has(i.key)} onToggle={() => togglePrev(i.key)}>
-                  <IssueLine issueKey={i.key} summary={i.summary} />
-                  <span className="mt-px shrink-0 font-mono text-caption text-ink-3">{formatDuration(i.seconds)}</span>
-                </PickRow>
-              ))
+              prevTree
             )}
           </PickGroup>
 
           <PickGroup
             title="Today"
             sub={syncing ? 'giao cho bạn · chưa Done · đang cập nhật…' : 'giao cho bạn · chưa Done'}
-            count={todayCandidates.length ? `${selectedToday.length}/${todayCandidates.length}` : undefined}
+            count={todayCandidates.length ? `${selectedToday.length} dòng` : undefined}
             onAll={
               todayCandidates.length
-                ? (on) => update({ ...picks, today: on ? todayCandidates.map((t) => t.key) : [] })
+                ? (on) =>
+                    update({
+                      ...picks,
+                      today: on ? todayCandidates.map((t) => t.key) : [],
+                      todayParents: [],
+                    })
                 : undefined
             }
-            allOn={selectedToday.length === todayCandidates.length}
+            allOn={today.size === todayCandidates.length && todayParents.size === 0}
           >
             {todayCandidates.length ? (
               <div className="-mr-1 max-h-[360px] overflow-y-auto pr-1">
-                {todayCandidates.map((t) => (
-                  <PickRow key={t.key} checked={today.has(t.key)} onToggle={() => toggleToday(t.key)}>
-                    <IssueLine issueKey={t.key} summary={t.summary} />
+                <PickTree
+                  groups={todayGroups}
+                  itemOn={(k) => today.has(k)}
+                  parentOn={(k) => todayParents.has(k)}
+                  onItem={toggleToday}
+                  onParent={toggleTodayParent}
+                  parentTail={(g) => (
+                    <span className="mt-px shrink-0 text-caption text-ink-3">{g.items.length} task con</span>
+                  )}
+                  itemTail={(t) => (
                     <span
                       title={t.statusName}
                       className={
@@ -322,8 +406,8 @@ export function ReportOutput({
                     >
                       {t.statusName}
                     </span>
-                  </PickRow>
-                ))}
+                  )}
+                />
               </div>
             ) : (
               <p className="px-2 text-small text-ink-3">Không có task nào đang mở trong sprint này.</p>
@@ -419,22 +503,114 @@ function PickGroup({
 function PickRow({
   checked,
   onToggle,
+  disabled = false,
+  title,
   children,
 }: {
   checked: boolean
   onToggle: () => void
+  disabled?: boolean
+  title?: string
   children: React.ReactNode
 }) {
   return (
     <label
+      title={title}
       className={
-        'flex cursor-pointer items-start gap-2.5 rounded-lg px-2 py-1.5 text-body transition-colors hover:bg-surface-2 ' +
-        (checked ? '' : 'text-ink-3')
+        'flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-body transition-colors ' +
+        (disabled ? 'cursor-default opacity-50 ' : 'cursor-pointer hover:bg-surface-2 ') +
+        (checked && !disabled ? '' : 'text-ink-3')
       }
     >
-      <input type="checkbox" checked={checked} onChange={onToggle} className="mt-[3px] shrink-0 accent-accent" />
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={onToggle}
+        className="mt-[3px] shrink-0 accent-accent"
+      />
       {children}
     </label>
+  )
+}
+
+/**
+ * Picks laid out as parent task → subtasks.
+ *
+ * Ticking a parent writes one line for the whole task, so its children are
+ * greyed out while it is on — they are covered by that line, and listing them
+ * as well would say the same work twice. Their own ticks are kept, so unticking
+ * the parent brings back exactly what was there before.
+ */
+function PickTree<T extends TreeItem>({
+  groups,
+  itemOn,
+  parentOn,
+  onItem,
+  onParent,
+  parentTail,
+  itemTail,
+}: {
+  groups: TreeGroup<T>[]
+  itemOn: (key: string) => boolean
+  parentOn: (key: string) => boolean
+  onItem: (key: string) => void
+  onParent: (key: string) => void
+  parentTail: (group: TreeGroup<T>) => React.ReactNode
+  itemTail: (item: T) => React.ReactNode
+}) {
+  return (
+    <div className="flex flex-col">
+      {groups.map((g) => {
+        if (!g.parent) {
+          const i = g.items[0]
+          return (
+            <PickRow key={i.key} checked={itemOn(i.key)} onToggle={() => onItem(i.key)}>
+              <IssueLine issueKey={i.key} summary={i.summary} />
+              {itemTail(i)}
+            </PickRow>
+          )
+        }
+        const parent = g.parent
+        const covered = parentOn(parent.key)
+        return (
+          <div key={`p:${parent.key}`} className="mt-0.5 first:mt-0">
+            <PickRow
+              checked={covered}
+              onToggle={() => onParent(parent.key)}
+              title={
+                covered
+                  ? 'Đang ghi một dòng cho cả task cha — bỏ chọn để chọn từng task con'
+                  : 'Chọn để ghi task cha thay cho các task con'
+              }
+            >
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 break-words leading-[19px]" title={parent.summary}>
+                  <span className="mr-1.5 rounded-[5px] bg-blue-soft px-1 py-px chip-text text-blue">Task cha</span>
+                  <span className="mr-1.5 font-mono text-caption text-ink-3">{parent.key}</span>
+                  <span className="font-medium">{parent.summary}</span>
+                </span>
+              </span>
+              {parentTail(g)}
+            </PickRow>
+            <div className="ml-[15px] border-l border-line-strong pl-1.5">
+              {g.items.map((i) => (
+                <PickRow
+                  key={i.key}
+                  checked={itemOn(i.key)}
+                  disabled={covered}
+                  onToggle={() => onItem(i.key)}
+                  title={covered ? `Đã gộp vào dòng task cha ${parent.key}` : undefined}
+                >
+                  <IssueLine issueKey={i.key} summary={i.summary} />
+                  {itemTail(i)}
+                </PickRow>
+              ))}
+            </div>
+          </div>
+        )
+      })}
+    </div>
   )
 }
 

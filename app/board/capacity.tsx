@@ -90,8 +90,8 @@ export function CapacityBar({
 
       {segments.length === 0 && remaining === 0 ? (
         <p className="text-small text-ink-3">
-          {dayOff === 'full'
-            ? `${DAY_OFF_LABEL.full} — không cần log giờ.`
+          {dayOff === 'full' || dayOff === 'holiday'
+            ? `${DAY_OFF_LABEL[dayOff]} — không cần log giờ.`
             : 'Chưa log giờ nào cho ngày này.'}
         </p>
       ) : (

@@ -4,6 +4,9 @@ export interface ReportIssue {
   key: string
   summary: string
   seconds: number
+  /** Parent task of a subtask, so the picker can show it as a tree. */
+  parentKey?: string | null
+  parentSummary?: string | null
 }
 
 export interface ReportContext {

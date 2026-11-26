@@ -273,6 +273,47 @@ CREATE TABLE IF NOT EXISTS review_messages (
   ended_at   INTEGER
 );
 CREATE INDEX IF NOT EXISTS review_messages_round_idx ON review_messages (round_id);
+
+-- csv-import: one row per uploaded breakdown file, and one per task in it. A
+-- subtask points at its parent row; jira_key is set once the issue exists, which
+-- is what locks the row against a second create.
+CREATE TABLE IF NOT EXISTS csv_imports (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  file_name    TEXT NOT NULL DEFAULT '',
+  epic_key     TEXT NOT NULL DEFAULT '',
+  start_date   TEXT NOT NULL DEFAULT '',
+  due_date     TEXT NOT NULL DEFAULT '',
+  assign_to_me INTEGER NOT NULL DEFAULT 0,
+  skipped      INTEGER NOT NULL DEFAULT 0,
+  warnings     TEXT NOT NULL DEFAULT '[]',
+  created_at   INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+  updated_at   INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+);
+
+CREATE TABLE IF NOT EXISTS csv_import_rows (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  import_id   INTEGER NOT NULL REFERENCES csv_imports(id) ON DELETE CASCADE,
+  parent_id   INTEGER,
+  position    INTEGER NOT NULL DEFAULT 0,
+  checked     INTEGER NOT NULL DEFAULT 1,
+  summary     TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  dod         TEXT NOT NULL DEFAULT '',
+  points      INTEGER,
+  doc_code    TEXT NOT NULL DEFAULT '',
+  hours       TEXT NOT NULL DEFAULT '',
+  dependency  TEXT NOT NULL DEFAULT '',
+  note        TEXT NOT NULL DEFAULT '',
+  csv_line    INTEGER NOT NULL DEFAULT 0,
+  jira_key    TEXT NOT NULL DEFAULT '',
+  jira_url    TEXT NOT NULL DEFAULT '',
+  -- 'csv' when the key came from the sheet (an issue that already existed).
+  key_source  TEXT NOT NULL DEFAULT '',
+  jira_points INTEGER,
+  error       TEXT NOT NULL DEFAULT '',
+  warning     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS csv_import_rows_import_idx ON csv_import_rows (import_id);
 `;
 
 /**

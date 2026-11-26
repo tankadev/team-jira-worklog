@@ -89,7 +89,7 @@ export function DayOffButton({
     >
       {(close) => (
         <>
-          {(['full', 'morning', 'afternoon'] as const).map((k) => (
+          {(['full', 'holiday', 'morning', 'afternoon'] as const).map((k) => (
             <button
               key={k}
               type="button"

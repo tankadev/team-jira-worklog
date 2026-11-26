@@ -96,6 +96,8 @@ eq(quotaForDate(DAY, rulesFor('morning')), 5,
    'a morning off still owes the full five-hour afternoon')
 eq(quotaForDate(DAY, rulesFor('afternoon')), 3, 'and an afternoon off owes the three-hour morning')
 eq(quotaForDate(DAY, rulesFor('full')), 0, 'a whole day off owes nothing')
+eq(quotaForDate(DAY, rulesFor('holiday')), 0, 'nor does a public holiday')
+eq(sched('holiday'), DEFAULT_SCHEDULE, 'and a holiday keeps the ordinary day for anything logged on it')
 eq(quotaForDate(DAY, rulesFor(null)), 8, 'and an ordinary day still takes the configured figure')
 // The quota and the placement have to describe the same block of time, or the
 // bar fills to 100% somewhere the entry could never have been written.

@@ -37,7 +37,19 @@ interface Detail {
  * the description and the Definition of Done — without giving up the density
  * that made the board scannable.
  */
-export function IssueDetail({ issueKey, onClose }: { issueKey: string; onClose: () => void }) {
+export function IssueDetail({
+  issueKey,
+  onClose,
+  readOnly = false,
+  onChanged,
+}: {
+  issueKey: string
+  onClose: () => void
+  /** Someone else's task: read it here, edit it in Jira. */
+  readOnly?: boolean
+  /** Called after a title or description was saved to Jira. */
+  onChanged?: () => void
+}) {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [error, setError] = useState<string | null>(null)
   /**
@@ -114,7 +126,12 @@ export function IssueDetail({ issueKey, onClose }: { issueKey: string; onClose: 
             {issueKey}
           </a>
           {detail && (
-            <StatusPill issueKey={detail.key} statusName={detail.statusName} issueType={detail.issueTypeName} />
+            <StatusPill
+              issueKey={detail.key}
+              statusName={detail.statusName}
+              issueType={detail.issueTypeName}
+              readOnly={readOnly}
+            />
           )}
           <button
             type="button"
@@ -140,7 +157,11 @@ export function IssueDetail({ issueKey, onClose }: { issueKey: string; onClose: 
               <EditableTitle
                 issueKey={issueKey}
                 summary={detail.summary}
-                onSaved={(text) => setDetail((d) => (d ? { ...d, summary: text } : d))}
+                readOnly={readOnly}
+                onSaved={(text) => {
+                  setDetail((d) => (d ? { ...d, summary: text } : d))
+                  onChanged?.()
+                }}
                 onEditingChange={setTitleEditing}
                 onDirtyChange={setTitleDirty}
               />
@@ -189,7 +210,11 @@ export function IssueDetail({ issueKey, onClose }: { issueKey: string; onClose: 
                 doc={detail.description}
                 title={detail.summary}
                 parentSummary={detail.parentSummary ?? undefined}
-                onSaved={(doc) => setDetail((d) => (d ? { ...d, description: doc } : d))}
+                readOnly={readOnly}
+                onSaved={(doc) => {
+                  setDetail((d) => (d ? { ...d, description: doc } : d))
+                  onChanged?.()
+                }}
                 onEditingChange={setDescEditing}
                 titleDirty={titleDirty}
               />
@@ -231,9 +256,11 @@ function EditableTitle({
   onSaved,
   onEditingChange,
   onDirtyChange,
+  readOnly = false,
 }: {
   issueKey: string
   summary: string
+  readOnly?: boolean
   onSaved: (text: string) => void
   onEditingChange: (on: boolean) => void
   onDirtyChange: (dirty: boolean) => void
@@ -283,6 +310,9 @@ function EditableTitle({
       setErr('')
     })
   }
+
+  if (readOnly)
+    return <h2 className="text-lead font-semibold leading-snug">{summary}</h2>
 
   if (!editing)
     return (
@@ -372,11 +402,13 @@ function EditableDescription({
   onSaved,
   onEditingChange,
   titleDirty,
+  readOnly = false,
 }: {
   issueKey: string
   doc: unknown
   title: string
   parentSummary?: string
+  readOnly?: boolean
   onSaved: (doc: unknown) => void
   onEditingChange: (on: boolean) => void
   /** Tiêu đề đang sửa chưa lưu — Gemini phải đợi, xem ghi chú ở `IssueDetail`. */
@@ -434,13 +466,15 @@ function EditableDescription({
           <span className="eyebrow text-ink-2">
             Mô tả
           </span>
-          <button
-            type="button"
-            onClick={open}
-            className="text-small text-accent-ink underline underline-offset-2"
-          >
-            ✎ sửa
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={open}
+              className="text-small text-accent-ink underline underline-offset-2"
+            >
+              ✎ sửa
+            </button>
+          )}
         </div>
         {blocks.length > 0 ? (
           blocks.map((b, i) => <Block key={i} block={b} />)

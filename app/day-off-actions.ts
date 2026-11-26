@@ -8,7 +8,7 @@ export interface DayOffResult {
   message: string
 }
 
-const KINDS = ['full', 'morning', 'afternoon'] as const
+const KINDS = ['full', 'holiday', 'morning', 'afternoon'] as const
 const ISO = /^\d{4}-\d{2}-\d{2}$/
 
 /**

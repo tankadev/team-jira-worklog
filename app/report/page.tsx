@@ -6,10 +6,20 @@ import { getSprints } from '@/lib/jira/sprints'
 import { getWorklogs, sumByDate } from '@/lib/jira/worklog'
 import type { ReportIssue } from '@/lib/report'
 import { listDaysOff } from '@/lib/days-off'
-import { type QuotaRules, quotaForDate } from '@/lib/quota'
+import { type DayOffKind, type QuotaRules, quotaForDate } from '@/lib/quota'
 import { SETTING_KEYS, getSetting, getWorkSchedule } from '@/lib/settings'
 import { getTemplate, listTemplates } from '@/lib/templates'
-import { DEFAULT_TZ, formatDateVi, formatDuration, previousReportDay, previousWorkday, todayIn, weekOf } from '@/lib/time'
+import {
+  DEFAULT_TZ,
+  addDays,
+  earlierReportDay,
+  formatDateVi,
+  formatDuration,
+  previousReportDay,
+  reportReachBack,
+  todayIn,
+  weekOf,
+} from '@/lib/time'
 
 import { JiraDown } from '../jira-down'
 import { NavProvider } from '../board/navigation'
@@ -65,8 +75,14 @@ async function reportPage(props: PageProps<'/report'>) {
   // what was actually logged on the last working day — Friday, for a Monday —
   // or on a weekend day in between, if one was worked. The fetch reaches back
   // to that Friday, so any weekend between it and `date` is covered too.
-  const lastWorkday = previousWorkday(date)
-  const fetchFrom = lastWorkday < days[0] ? lastWorkday : days[0]
+  //
+  // When that day was a whole day off (a holiday, or leave), the report can
+  // also offer the day worked before it, so the fetch reaches back past any
+  // run of such days. Leave is local, so it is read first to know how far.
+  const daysOff = listDaysOff(addDays(date, -35), days[6])
+  const wholeDayOff = (d: string) => daysOff[d] === 'full' || daysOff[d] === 'holiday'
+  const reachBack = reportReachBack(date, wholeDayOff)
+  const fetchFrom = reachBack < days[0] ? reachBack : days[0]
   const { current } = await getSprints()
 
   // The sprint window can start before this week, so it is fetched separately
@@ -88,23 +104,32 @@ async function reportPage(props: PageProps<'/report'>) {
   const prevDate = previousReportDay(date, (d) => loggedDays.has(d))
 
   const dayEntries = weekEntries.filter((e) => e.date === date)
-  const prevEntries = weekEntries.filter((e) => e.date === prevDate)
+  // The day worked before a previous day that was taken off — offered once the
+  // user unticks "Off", for a stand-up that wants the last real work.
+  const earlierDate = earlierReportDay(prevDate, (d) => loggedDays.has(d), wholeDayOff)
 
   // One line per issue, not per worklog: several entries on the same issue in a
   // day should read as a single item in the report. The "Previous day" block is
   // built from the last working day before the selected date.
-  const byIssue = new Map<string, ReportIssue>()
-  for (const e of prevEntries) {
-    const existing = byIssue.get(e.issueKey)
-    if (existing) existing.seconds += e.timeSpentSeconds
-    else
-      byIssue.set(e.issueKey, {
-        key: e.issueKey,
-        summary: e.issueSummary,
-        seconds: e.timeSpentSeconds,
-      })
+  const issuesOn = (day: string): ReportIssue[] => {
+    const byIssue = new Map<string, ReportIssue>()
+    for (const e of weekEntries) {
+      if (e.date !== day) continue
+      const existing = byIssue.get(e.issueKey)
+      if (existing) existing.seconds += e.timeSpentSeconds
+      else
+        byIssue.set(e.issueKey, {
+          key: e.issueKey,
+          summary: e.issueSummary,
+          seconds: e.timeSpentSeconds,
+          parentKey: e.parentKey ?? null,
+          parentSummary: e.parentSummary ?? null,
+        })
+    }
+    return [...byIssue.values()].sort((a, b) => a.key.localeCompare(b.key))
   }
-  const issues = [...byIssue.values()].sort((a, b) => a.key.localeCompare(b.key))
+  const issues = issuesOn(prevDate)
+  const earlierIssues = earlierDate ? issuesOn(earlierDate) : []
 
   // Distinct today's numbers for the sidebar — how much of the report day has
   // been logged so far.
@@ -118,7 +143,7 @@ async function reportPage(props: PageProps<'/report'>) {
     // runs 09:00–18:00 around lunch, so its halves are three hours and five.
     schedule: getWorkSchedule(),
     weekendCounts: getSetting(SETTING_KEYS.weekendCountsToQuota) === 'true',
-    daysOff: listDaysOff(fetchFrom, days[6]),
+    daysOff,
   }
   const quota = rules.dailyHours
 
@@ -151,7 +176,9 @@ async function reportPage(props: PageProps<'/report'>) {
             template={template?.body ?? ''}
             date={date}
             prevDate={prevDate}
-            prevDayOff={!!rules.daysOff[prevDate]}
+            prevDayOff={(rules.daysOff[prevDate] as DayOffKind | undefined) ?? null}
+            earlierDate={earlierDate}
+            earlierIssues={earlierIssues}
             displayName={me.displayName}
             sprintName={current?.name}
             sprintId={current?.id ?? null}

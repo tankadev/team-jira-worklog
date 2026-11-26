@@ -305,6 +305,45 @@ export function previousReportDay(date: string, worked: (day: string) => boolean
   return workday
 }
 
+/** How many whole days off in a row the report will look past — a long holiday, not a sabbatical. */
+const MAX_DAYS_OFF_SKIPPED = 10
+
+/**
+ * The earliest weekday the report may need worklogs for: the previous workday,
+ * or further back past any run of whole days off right before it — Tet, or a
+ * holiday joined to a weekend — so {@link earlierReportDay} has logs to find.
+ */
+export function reportReachBack(date: string, wholeDayOff: (day: string) => boolean): string {
+  let d = previousWorkday(date)
+  for (let i = 0; i < MAX_DAYS_OFF_SKIPPED && wholeDayOff(d); i++) d = previousWorkday(d)
+  return d
+}
+
+/**
+ * The day actually worked before a report's previous day, when that previous
+ * day was a whole day off with nothing logged — a holiday yesterday leaves
+ * "Previous day" with only an "Off" line, and the work the stand-up still
+ * wants to hear about sits on the day before it.
+ *
+ * Walks back past further whole days off; stops (null) at an ordinary workday
+ * with nothing logged, because that is a missing log, not a day to skip, and
+ * at a previous day that was worked or was not off at all.
+ */
+export function earlierReportDay(
+  prevDate: string,
+  worked: (day: string) => boolean,
+  wholeDayOff: (day: string) => boolean,
+): string | null {
+  if (worked(prevDate) || !wholeDayOff(prevDate)) return null
+  let d = prevDate
+  for (let i = 0; i < MAX_DAYS_OFF_SKIPPED; i++) {
+    d = previousReportDay(d, worked)
+    if (worked(d)) return d
+    if (!wholeDayOff(d)) return null
+  }
+  return null
+}
+
 /** Monday-first week containing `date`. */
 export function weekOf(date: string): string[] {
   const [y, m, d] = date.split('-').map(Number)

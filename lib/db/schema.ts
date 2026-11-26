@@ -90,7 +90,7 @@ export const taskTemplates = sqliteTable("task_templates", {
 export const daysOff = sqliteTable("days_off", {
   /** Local date, YYYY-MM-DD. */
   date: text("date").primaryKey(),
-  /** 'full' | 'morning' | 'afternoon' */
+  /** 'full' | 'holiday' | 'morning' | 'afternoon' */
   kind: text("kind").notNull(),
   createdAt: integer("created_at").notNull().default(now),
 });
@@ -448,6 +448,58 @@ export const reviewMessages = sqliteTable(
   },
   (t) => [index("review_messages_round_idx").on(t.roundId)],
 );
+
+/**
+ * `csv-import` module — a breakdown sheet being reviewed before its tasks are
+ * filed on Jira. Kept so a reload does not lose the review in progress.
+ */
+export const csvImports = sqliteTable("csv_imports", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  fileName: text("file_name").notNull().default(""),
+  epicKey: text("epic_key").notNull().default(""),
+  /** YYYY-MM-DD or '', applied to every task created from this import. */
+  startDate: text("start_date").notNull().default(""),
+  dueDate: text("due_date").notNull().default(""),
+  assignToMe: integer("assign_to_me", { mode: "boolean" }).notNull().default(false),
+  /** Rows the parser left out, and what it flagged — shown above the review. */
+  skipped: integer("skipped").notNull().default(0),
+  warnings: text("warnings").notNull().default("[]"),
+  createdAt: integer("created_at").notNull().default(now),
+  updatedAt: integer("updated_at").notNull().default(now),
+});
+
+export const csvImportRows = sqliteTable(
+  "csv_import_rows",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    importId: integer("import_id").notNull(),
+    /** Null on a parent task; the parent row's id on a subtask. */
+    parentId: integer("parent_id"),
+    position: integer("position").notNull().default(0),
+    checked: integer("checked", { mode: "boolean" }).notNull().default(true),
+    summary: text("summary").notNull().default(""),
+    description: text("description").notNull().default(""),
+    dod: text("dod").notNull().default(""),
+    points: integer("points"),
+    docCode: text("doc_code").notNull().default(""),
+    hours: text("hours").notNull().default(""),
+    dependency: text("dependency").notNull().default(""),
+    note: text("note").notNull().default(""),
+    csvLine: integer("csv_line").notNull().default(0),
+    jiraKey: text("jira_key").notNull().default(""),
+    jiraUrl: text("jira_url").notNull().default(""),
+    /** 'csv' when the sheet already named an existing issue. */
+    keySource: text("key_source").notNull().default(""),
+    /** Points written on the parent at create time, to tell when they need topping up. */
+    jiraPoints: integer("jira_points"),
+    error: text("error").notNull().default(""),
+    warning: text("warning").notNull().default(""),
+  },
+  (t) => [index("csv_import_rows_import_idx").on(t.importId)],
+);
+
+export type CsvImport = typeof csvImports.$inferSelect;
+export type CsvImportRow = typeof csvImportRows.$inferSelect;
 
 export type ReviewItem = typeof reviewItems.$inferSelect;
 export type ReviewRound = typeof reviewRounds.$inferSelect;

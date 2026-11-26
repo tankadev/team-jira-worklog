@@ -19,6 +19,7 @@ import { formatDuration } from "@/lib/time";
 import { CollapseBody, CollapseTrigger, Collapsible } from "./collapsible";
 import { DatesEditor } from "./dates-editor";
 import { HygieneBadge } from "./hygiene-badge";
+import { ParentEditButton } from "./parent-edit";
 import { NoPointsChip, PointsEditor, PointsRollup } from "./points-editor";
 import { QuickSubtask } from "./quick-subtask";
 import { SprintFixButton } from "./sprint-fix";
@@ -107,9 +108,34 @@ export function ParentGroup({
   // Full logged time across every child, not just the ones the filter leaves
   // visible, so the header total doesn't shrink when Done subtasks are hidden.
   const loggedTotal = group.childTimeSpentTotal;
+  /**
+   * Subtasks on screen with nothing logged yet — the ones that end a sprint as
+   * "worked but never written down". Done ones are called out on their own:
+   * an open subtask with 0h may simply not be started, a Done one with 0h is
+   * almost always a forgotten log.
+   */
+  // Every row on the board is already one of yours (`assignee = currentUser()`),
+  // and "logged" here means logged *by you* — a teammate's hour on your subtask
+  // does not cover it.
+  const unlogged = group.subtasks
+    .filter((s) => s.myLoggedSeconds === 0)
+    // Done first: those are the forgotten logs, the open ones may not be started.
+    .sort(
+      (a, b) =>
+        Number(statusTone(b.statusName) === "done") -
+        Number(statusTone(a.statusName) === "done"),
+    );
+  const myLoggedTotal = group.subtasks.reduce(
+    (n, s) => n + s.myLoggedSeconds,
+    0,
+  );
 
   return (
-    <Collapsible as="article" className="card">
+    <Collapsible
+      as="article"
+      id={isOrphan ? undefined : `task-${group.key}`}
+      className="card scroll-mt-4"
+    >
       {/* Folded, the header is the whole card: round its foot and drop the
           rule that separated it from rows no longer shown. */}
       <header className="rounded-t-[13px] border-b border-line bg-surface-2/70 px-4 py-3 group-data-collapsed/fold:rounded-b-[13px] group-data-collapsed/fold:border-b-0">
@@ -184,10 +210,22 @@ export function ParentGroup({
           )}
 
           <span className="ml-auto flex flex-wrap items-center gap-2">
-            {loggedTotal > 0 && (
-              <span className="font-mono text-caption text-ink-3">
-                đã log {formatDuration(loggedTotal)}
+            {myLoggedTotal > 0 ? (
+              <span
+                title={`Tổng giờ bạn đã log trên ${group.subtasks.length} task con của bạn trong ${group.key}`}
+                className="font-mono text-caption text-ink-3"
+              >
+                bạn đã log {formatDuration(myLoggedTotal)}
               </span>
+            ) : (
+              group.subtasks.length > 0 && (
+                <span
+                  title={`Bạn chưa log giờ vào task con nào của ${group.key}`}
+                  className="badge bg-surface-2 text-ink-3"
+                >
+                  chưa log giờ
+                </span>
+              )
             )}
             {!isOrphan && datesSupported && (
               <DatesEditor
@@ -222,12 +260,49 @@ export function ParentGroup({
                   readOnly={ownedByOther}
                 />
               ))}
+            {/* Last on the line: the parent's title and description, in the
+                same dialog a subtask key opens. */}
+            {!isOrphan && (
+              <ParentEditButton
+                issueKey={group.key}
+                readOnly={ownedByOther}
+                readOnlyReason={lockReason}
+              />
+            )}
           </span>
         </div>
 
         <CollapseTrigger className="mt-2">
           <span className="text-emph font-semibold leading-snug tracking-[-0.005em]">{group.summary}</span>
         </CollapseTrigger>
+
+        {/* Named, not counted: "2 chưa log" sends you hunting through the rows,
+            the keys say which ones. Done first, in red — finished work with 0h
+            is the log that gets forgotten. */}
+        {unlogged.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className="text-caption text-ink-3">
+              Task con của bạn chưa log ({unlogged.length}/{group.subtasks.length}):
+            </span>
+            {unlogged.map((s) => {
+              const done = statusTone(s.statusName) === "done";
+              return (
+                <span
+                  key={s.key}
+                  title={`${s.key} — ${s.summary}\n${s.statusName}${done ? " · đã Done mà bạn chưa log giờ" : ""}`}
+                  className={
+                    "badge font-mono " +
+                    (done ? "bg-crit-soft text-crit" : "bg-surface-2 text-ink-2")
+                  }
+                >
+                  {done && "⚠ "}
+                  {s.key}
+                  {done && " · Done"}
+                </span>
+              );
+            })}
+          </div>
+        )}
 
         {!isOrphan && (
           <div className="mt-1">

@@ -14,6 +14,7 @@ export type ModuleId =
   | 'releases'
   | 'sdk-release'
   | 'code-review'
+  | 'csv-import'
 
 export interface ModuleManifest {
   id: ModuleId
@@ -102,6 +103,16 @@ export const MODULES: ModuleManifest[] = [
     status: 'ready',
     tables: ['review_items', 'review_rounds', 'review_findings'],
     configHint: 'cần Claude Code CLI đã đăng nhập · clone repo',
+  },
+  {
+    id: 'csv-import',
+    name: 'Import CSV',
+    icon: '📥',
+    description:
+      'Tạo hàng loạt task cha kèm subtask trên Jira từ file CSV breakdown: xem dạng cây, bỏ check hoặc sửa tên / mô tả / point từng dòng, rồi bấm Tạo trên từng task cha. Phần đang review được giữ lại khi tải lại trang.',
+    nav: { href: '/m/csv-import', label: 'Import CSV' },
+    status: 'ready',
+    tables: ['csv_imports', 'csv_import_rows'],
   },
 ]
 
