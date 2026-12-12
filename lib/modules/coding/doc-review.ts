@@ -134,6 +134,8 @@ export interface DocReviewState {
   declined: number
   minor: number
   clean: boolean
+  /** A finished round not handed to the agent yet (the next coding tick does): the page keeps following. */
+  pending: boolean
   /** The points kept as they are (agent declined), for the user to settle here; with the agent's answer. */
   points?: Array<{ id: number; severity: string; title: string; body: string; location: string; quote: string }>
   reason?: string
@@ -193,6 +195,7 @@ export function docReviewState(pub: DocPublish | null): DocReviewState | null {
     declined: findings.filter((x) => MUST.includes(x.severity) && (kept || !TODO.includes(x.status))).length,
     minor: findings.filter((x) => !MUST.includes(x.severity) && TODO.includes(x.status)).length,
     clean: Boolean(done && r.cleanRound === done.id),
+    pending: Boolean(done && done.id > r.handledRound),
   }
 }
 

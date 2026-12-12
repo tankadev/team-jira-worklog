@@ -630,14 +630,25 @@ function ExternalReview({ task: t, state: r, onChanged }: { task: TaskView; stat
   const [msg, setMsg] = useState('')
   const [busy, start] = useTransition()
   const live = ['queued', 'preparing', 'running', 'finalizing'].includes(r.state)
-  // A round runs on the Code review side: follow it here until it ends (clean, or its findings go to the agent).
+  // A round runs on the Code review side: follow it here until it ends and is handed on (clean, or its findings
+  // to the agent — whose turn the page then follows) — and a little after, so labels synced on the next tick show.
+  const follow = live || r.pending
+  const [tail, setTail] = useState(0)
+  const was = useRef(follow)
+  useEffect(() => {
+    if (was.current && !follow) setTail(4)
+    was.current = follow
+  }, [follow])
   const refresh = useRef(onChanged)
   refresh.current = onChanged
   useEffect(() => {
-    if (!live) return
-    const id = setInterval(() => void refresh.current(), 8000)
+    if (!follow && tail <= 0) return
+    const id = setInterval(() => {
+      void refresh.current()
+      if (!follow) setTail((n) => n - 1)
+    }, follow ? 8000 : 4000)
     return () => clearInterval(id)
-  }, [live])
+  }, [follow, tail])
   return (
     <section aria-labelledby="ext-h" className={CARD + ' flex flex-col gap-2'}>
       <div className="flex flex-wrap items-center gap-2">
@@ -645,7 +656,7 @@ function ExternalReview({ task: t, state: r, onChanged }: { task: TaskView; stat
           Review bên Code review
         </h2>
         <span className={'rounded-full px-2 py-[1px] text-[12px] ' + (live ? 'bg-accent-soft text-accent-ink' : r.clean ? 'bg-good-soft text-good' : r.open ? 'bg-warn-soft text-warn' : r.declined ? 'bg-blue-soft text-blue-ink' : 'bg-surface-2 text-ink-2')}>
-          {live ? `Vòng ${r.round} đang review…` : r.clean ? `Vòng ${r.round}: không còn điểm mới phải sửa${r.declined ? ` · ${r.declined} điểm agent giữ nguyên, bạn quyết` : ''}` : r.open ? `Vòng ${r.round}: ${r.open} điểm cần sửa` : r.declined ? `Vòng ${r.round}: ${r.declined} điểm agent giữ nguyên — bạn quyết` : `Vòng ${r.round}: ${r.state}`}
+          {live ? `Vòng ${r.round} đang review…` : r.clean ? `Vòng ${r.round}: không còn điểm mới phải sửa${r.declined ? ` · ${r.declined} điểm agent giữ nguyên, bạn quyết` : ''}` : r.open ? `Vòng ${r.round}: ${r.open} điểm cần sửa${r.pending ? '' : t.state === 'running' ? ' — agent đang sửa' : ' — đã giao agent sửa, duyệt phần đổi rồi đăng lại'}` : r.declined ? `Vòng ${r.round}: ${r.declined} điểm agent giữ nguyên — bạn quyết` : `Vòng ${r.round}: ${r.state}`}
         </span>
         <div className="ml-auto flex gap-2">
           <a href={`/m/code-review/${r.itemId}`} target="_blank" rel="noreferrer" className={BTN}>
