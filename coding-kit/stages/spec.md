@@ -53,6 +53,7 @@ Tài liệu này đăng lên Confluence cho khách hàng, PO, QC đọc như **b
 - Không đưa chi tiết kỹ thuật (class, API) — cái đó thuộc TDD.
 - Chỗ chưa rõ: "Cần xác nhận: …" và nêu trong `question` nếu chặn việc viết.
 - Markdown chuẩn: `#` / `##` cho mục, bảng `| a | b |` nếu mẫu có bảng.
+- Bảng: mỗi dòng bảng nằm trên MỘT dòng markdown. Xuống dòng trong ô dùng `<br>` (vd `ý 1<br>- ý 2`), không bấm xuống dòng thật giữa ô.
 
 ## Bám mẫu, ngắn gọn (quy định)
 

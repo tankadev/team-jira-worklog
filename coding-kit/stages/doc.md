@@ -16,6 +16,7 @@ Bạn viết (hoặc sửa) TDD cho MỘT repo của việc này, theo đúng m�
 - Repo SDK: mô tả API công khai thay đổi (để app dùng), tương thích ngược, cách build / phát hành SDK cho app.
 - Không bịa: chỗ chưa có thông tin thì ghi rõ "Cần xác nhận: …" và nêu trong `question` nếu chặn việc viết.
 - Markdown chuẩn: `#`/`##` cho mục, bảng dạng `| a | b |`, khối code có tên ngôn ngữ.
+- Bảng: mỗi dòng bảng nằm trên MỘT dòng markdown. Xuống dòng trong ô dùng `<br>` (vd `ý 1<br>- ý 2`), không bấm xuống dòng thật giữa ô.
 
 ## Bám mẫu, ngắn gọn (quy định)
 
