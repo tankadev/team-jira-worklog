@@ -32,7 +32,7 @@ import { SHARED_RULES_HINT, addMockupRules, rulesBlock, rulesOf } from './mockup
 import { notesFile } from './repo-notes'
 import { docHash, dropChangeLog, stripFrontMatter } from './doc-storage'
 import { addDocLessons, docLessonsText } from './doc-lessons'
-import { type DocFinding, type DocFindings, DOC_REVIEW_PREVIOUS, asReview, foldRound, isBlocking } from './doc-findings'
+import { type DocFinding, type DocFindings, DOC_REVIEW_PREVIOUS, asReview, foldRound, isBlocking, resolvePoint } from './doc-findings'
 import {
   type MessageRow,
   featureCost,
@@ -1643,6 +1643,33 @@ function docTitleOf(raw: string): string {
   return /^title:\s*(.+)$/m.exec(raw.match(/^---\n[\s\S]*?\n---/)?.[0] ?? '')?.[1]?.trim() ?? ''
 }
 
+/** The agent's answer to a talk about a review point concludes "keep as it is" (asked to open its reply so). */
+const KEEP_MARK = /^\s*\[Giữ nguyên\]/
+
+/**
+ * A talk about a review point ("Về góp ý R5 …") that ended in agreement to keep the document as it is: the
+ * point is settled — marked resolved, as if the user pressed "Đã giải quyết" (re-openable).
+ */
+function settleTalkedPoints(taskId: number, replyId: number) {
+  const msgs = listMessages(taskId)
+  const at = msgs.findIndex((x) => x.id === replyId)
+  const asked: string[] = []
+  for (let j = at - 1; j >= 0; j--) {
+    const x = msgs[j]!
+    if (x.role === 'agent' || x.role === 'review') break
+    const id = x.role === 'user' ? /Về góp ý (R\d+) của reviewer/.exec(x.body)?.[1] : undefined
+    if (id) asked.push(id)
+  }
+  if (!asked.length) return
+  const t = getTaskRow(taskId)
+  let rv: import('./doc-findings').DocFindings | undefined
+  try {
+    rv = (JSON.parse(t?.basis || '{}') as { rv?: typeof rv }).rv
+  } catch {}
+  for (const id of asked) if (rv) rv = resolvePoint(rv, id, true) ?? rv
+  if (rv) patchBasis(taskId, { rv })
+}
+
 async function finalizeSections(m: MessageRow, task: NonNullable<ReturnType<typeof getTaskRow>>, out: AgentResult, cost: number) {
   const feature = getFeature(task.featureId)
   const mode = feature ? modeOf(task, feature) : 'code'
@@ -1651,6 +1678,7 @@ async function finalizeSections(m: MessageRow, task: NonNullable<ReturnType<type
   const askedFor = mode === 'doc' ? askedParts(task.id, m.id) : []
   const mine = mode === 'doc' ? userPartsOf(task.id) : []
   const theirs = (t: string) => mine.includes(t) && !askedFor.includes(t)
+  if (mode === 'doc' && !out.doc && !out.parts.length && !out.edits.length && KEEP_MARK.test(out.reply || out.summary || '')) settleTalkedPoints(task.id, m.id)
   const kept = [...new Set([...out.parts.map((p) => p.title), ...out.edits.map((x) => x.part)].filter(theirs))]
   if (kept.length) {
     out = { ...out, parts: out.parts.filter((p) => !theirs(p.title)), edits: out.edits.filter((x) => !theirs(x.part)) }

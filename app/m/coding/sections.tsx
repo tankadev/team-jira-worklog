@@ -538,7 +538,7 @@ function Part({
                 onTalk={(x, text) =>
                   new Promise<boolean>((done) =>
                     start(async () => {
-                      const body = `Về góp ý ${x.id} của reviewer: ${x.title}\n${x.comment}\nÝ của tôi: ${text}\n(Đây là trao đổi về góp ý này: trả lời trong \`reply\` — đồng ý hay không, vì sao. Chỉ sửa phần này khi tôi nhờ sửa rõ ràng.)`
+                      const body = `Về góp ý ${x.id} của reviewer: ${x.title}\n${x.comment}\nÝ của tôi: ${text}\n(Đây là trao đổi về góp ý này: trả lời trong \`reply\` — đồng ý hay không, vì sao. Chỉ sửa phần này khi tôi nhờ sửa rõ ràng. Nếu kết luận là giữ nguyên tài liệu, không cần sửa gì: mở đầu \`reply\` bằng \`[Giữ nguyên]\` — app tự đóng điểm này.)`
                       const r = await sectionTalkAction(target, p.id, body)
                       setMsg(r.message)
                       await reload()
