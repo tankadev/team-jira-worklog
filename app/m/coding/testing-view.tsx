@@ -142,7 +142,7 @@ export function TaskCases({ t, featureId, onChanged, showHeader = true, compact 
           ) : (
             <ul className="flex flex-col gap-2">
               {shown.filter((c) => all_ || open(c)).map((c) => (
-                <CaseRow key={`${c.taskId}:${c.id}`} c={c} featureId={featureId} foreign={c.taskId !== t.taskId} ownKeys={t.keys} onChanged={onChanged} />
+                <CaseRow key={`${c.taskId}:${c.id}`} c={c} featureId={featureId} foreign={c.taskId !== t.taskId} ownKeys={t.keys} agentBusy={t.agentBusy} onChanged={onChanged} />
               ))}
             </ul>
           )}
@@ -345,7 +345,7 @@ function ManualGroups({ cases, showDone, t, featureId, onChanged }: { cases: Cas
               (list.length ? (
                 <ul className="flex flex-col gap-2 p-2">
                   {list.map((c) => (
-                    <CaseRow key={keyOf(c)} c={c} next={keyOf(c) === next} featureId={featureId} foreign={c.taskId !== t.taskId} ownKeys={t.keys} onChanged={onChanged} />
+                    <CaseRow key={keyOf(c)} c={c} next={keyOf(c) === next} featureId={featureId} foreign={c.taskId !== t.taskId} ownKeys={t.keys} agentBusy={t.agentBusy} onChanged={onChanged} />
                   ))}
                 </ul>
               ) : (
@@ -835,7 +835,7 @@ function CaseTalk({ c, onChanged }: { c: CaseView; onChanged: () => void }) {
   )
 }
 
-function CaseRow({ c, next = false, featureId, foreign, ownKeys = [], onChanged }: { c: CaseView; /** The manual case to do next: open by itself. */ next?: boolean; featureId: number; foreign: boolean; ownKeys?: string[]; onChanged: () => void }) {
+function CaseRow({ c, next = false, featureId, foreign, ownKeys = [], agentBusy = false, onChanged }: { c: CaseView; /** The manual case to do next: open by itself. */ next?: boolean; featureId: number; foreign: boolean; ownKeys?: string[]; /** The task's agent is at work: a request to it waits until it is done. */ agentBusy?: boolean; onChanged: () => void }) {
   const manual = c.kind === 'manual'
   const pairs = manual ? pairSteps(c) : null
   const [toggled, setToggled] = useState<boolean | null>(null)
@@ -1003,11 +1003,11 @@ function CaseRow({ c, next = false, featureId, foreign, ownKeys = [], onChanged 
               {agents.map((a) => (
                 <span key={a.id} className="inline-flex items-center gap-1.5">
                   {c.log?.file && (
-                    <button type="button" className={BTN + ' !py-0.5 text-[12px]'} disabled={busy} onClick={() => agent('log', a.id)}>
+                    <button type="button" className={BTN + ' !py-0.5 text-[12px]'} disabled={busy || agentBusy} onClick={() => agent('log', a.id)}>
                       Nhờ agent {a.label} đọc log
                     </button>
                   )}
-                  <button type="button" className={BTN_GHOST + ' !py-0.5 text-[12px]'} disabled={busy} onClick={() => agent('debug', a.id)}>
+                  <button type="button" className={BTN_GHOST + ' !py-0.5 text-[12px]'} disabled={busy || agentBusy} onClick={() => agent('debug', a.id)}>
                     Nhờ agent {a.label} gắn log debug
                   </button>
                 </span>

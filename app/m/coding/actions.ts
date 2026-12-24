@@ -42,7 +42,7 @@ import { type TeamWork, listTeamWorks } from '@/lib/modules/coding/team-works'
 import { type DocReviewState, docReviewState, keptPoints, queueDocReview, settleKeptPoint } from '@/lib/modules/coding/doc-review'
 import { type ChangeAttachment, type ChangeRequest, UPDATE_ITEMS_TAG, setChangeApplier, updateItemsMessage, writeAgreedDecision, unreadReplies, backupDoc, backupsOf, dropBackups, listChanges, newChange, saveChange, threadsOf } from '@/lib/modules/coding/changes'
 import { docUnsettled, docsOfTask } from '@/lib/modules/coding/held-items'
-import { type TurnView, askedBy, compareDirOf, fixFromReview, reviewToFix, collectMockups, docPath, ensureCodingTicker, listTurns, refreshStatus, startReview, stopAgent, talkToAgent } from '@/lib/modules/coding/runner'
+import { type TurnView, askedBy, compareDirOf, fixFromReview, reviewToFix, collectMockups, docPath, ensureCodingTicker, listTurns, refreshStatus, startReview, stopAgent, talkToAgent, SWEEP_TAG } from '@/lib/modules/coding/runner'
 import { type TaskView, getFeature, getTaskRow, listFeatures, insertFeature, insertMessage, insertTask, listMessages, listTasks, patchFeature, patchTask, queuedMessages, taskLinks, tasksWithQueue, toTask, updateMessage } from '@/lib/modules/coding/store'
 import { isModuleEnabled } from '@/lib/modules/state'
 import { type ServerHealth, clearDevCache, devCacheBytes, serverHealth } from '@/lib/server-health'
@@ -666,6 +666,22 @@ export async function setNoTddAction(featureId: number, repoName: string, skip: 
   return { ok: true, message: skip ? `Đã bỏ qua TDD ${repoName}.` : `${repoName} cần TDD lại.` }
 }
 
+/** An app of the work needs no functional description (or needs one again): the description step stops (starts) waiting on it. Shared with the team. */
+export async function setNoSpecAction(featureId: number, repoName: string, skip: boolean): Promise<Result> {
+  if (!on()) return OFF
+  const f = getFeature(featureId)
+  if (!f) return { ok: false, message: 'Không thấy việc.' }
+  const steps = parseSteps(f.steps)
+  const noSpec = { ...(steps.noSpec ?? {}) }
+  if (skip) noSpec[repoName] = { reason: '', at: new Date().toISOString(), by: memberSlug(getCodingConfig().member) }
+  else delete noSpec[repoName]
+  patchFeature(f.id, { steps: JSON.stringify({ ...steps, noSpec }) })
+  if (skip) await decisionFile(f, `khong-can-mo-ta-${slugify(repoName, 30) || 'app'}`, `# Không cần mô tả chức năng: ${repoName}\n\nApp này không cần mô tả chức năng trong việc này (người dùng chọn).`)
+  await refreshStatus(f.id).catch(() => {})
+  revalidatePath(`/m/coding/${f.id}`)
+  return { ok: true, message: '' }
+}
+
 export async function setNoMockupAction(featureId: number, app: string, screen: string, on_: boolean): Promise<Result> {
   if (!on()) return OFF
   const f = getFeature(featureId)
@@ -1028,6 +1044,10 @@ async function heldBlocks(folder: string, what: string): Promise<string> {
   return n ? `Còn ${n} thay đổi tài liệu đang chờ gửi gộp (chốt lúc làm mockup) — tài liệu chưa phải bản cuối. Gửi gộp trên trang việc, áp dụng xong rồi mới ${what}.` : ''
 }
 
+/** The agent is writing or reviewing this document now (a merge of the page pulled back, too): not final, not published. */
+const agentOnDoc = (t: { state: string }) => t.state === 'running' || t.state === 'reviewing'
+const AGENT_ON_DOC = 'Agent đang sửa / review tài liệu này — chờ xong rồi đăng.'
+
 /**
  * Versions of this page put there for this document: this machine's last publish, and a teammate's (the same document,
  * taken over either way — their text is in the shared folder). Any other version is someone's edit on Confluence.
@@ -1043,6 +1063,7 @@ export async function publishPlanAction(taskId: number, target: { mode: 'create'
   if (typeof r === 'string') return { ok: false, message: r }
   const { view } = r
   if (!view.text) return { ok: false, message: 'Chưa có tài liệu.' }
+  if (agentOnDoc(r.t)) return { ok: false, message: AGENT_ON_DOC }
   const heldP = await heldBlocks(r.f.folder, 'đăng Confluence')
   if (heldP) return { ok: false, message: heldP }
   if (!view.reviewed) return { ok: false, message: 'Chưa đăng được: bản tài liệu hiện tại chưa qua tự review sạch. Trên trang task — review còn điểm cần sửa thì bấm «Cho agent sửa theo review»; chưa review / review cũ (tài liệu đổi sau đó) thì bấm «Review lại»; đang review thì chờ xong.' }
@@ -1092,6 +1113,7 @@ export async function publishAction(taskId: number, plan: PublishPlan, takeOverC
   const r = await readDoc(taskId)
   if (typeof r === 'string') return { ok: false, message: r }
   const { t, f, view } = r
+  if (agentOnDoc(t)) return { ok: false, message: AGENT_ON_DOC }
   if (!view.reviewed) return { ok: false, message: 'Tài liệu đã đổi sau lần review sạch gần nhất — review lại trước khi đăng.' }
   if (view.published && !again) return { ok: false, message: 'Bản này đã có trên Confluence — không có gì mới để đăng.' }
   const held = await heldBlocks(f.folder, 'đăng Confluence')
@@ -3108,6 +3130,8 @@ export interface SyncRow {
   move?: boolean
   /** Origin's task branch was rewritten elsewhere (rebased, force-pushed): the app's worktree still holds these commits of the old history. */
   stale?: string[]
+  /** A teammate's task branch (their status file): told here too, the sync is theirs to run. */
+  member?: string
 }
 
 /** A task moved to its parent task's branch while its code still sits on the branch it was cut from. */
@@ -3260,6 +3284,9 @@ export async function syncAction(featureId: number): Promise<Result & { rows?: S
   if (kind === 'investigate' || f.status === 'released') return { ok: true, message: '', rows: [] }
   const tasks = listTasks(f.id).filter((t) => t.mode === 'code' && t.branch && !t.uiMockup)
   const rows: SyncRow[] = []
+  // Teammates' task branches not taken over here: the same check, read from origin (where their pushes are).
+  const team = await readTeam(f.folder).catch(() => [])
+  const here = new Set(listTasks(f.id).flatMap((t) => [t.handedBack ? '' : t.fromTeam, t.branch]).filter(Boolean))
   for (const fr of featureRepos(f)) {
     const repo = getRepo(fr.repoId)
     if (!repo) continue
@@ -3318,9 +3345,43 @@ export async function syncAction(featureId: number): Promise<Result & { rows?: S
         if (parentAhead === null) continue
         rows.push({ repo: repo.name, branch: t.branch, level: 'task', taskId: t.id, parent: label, advice: taskSyncAdvice({ branch: t.branch, parent: w.baseRef, parentAhead, parentBehindMaster: nm?.files.length ?? 0, from: sync.from }) })
       }
+      for (const m of team)
+        for (const t of m.tasks.filter((x) => x.mode === 'code' && !x.uiMockup && x.branch && x.state !== 'merged' && x.repo === repo.name && x.baseRef === w.baseRef && !here.has(`${m.member}:${x.id}`) && !here.has(x.branch) && remotes.includes(x.branch))) {
+          const parentAhead = await aheadCount(repo.localPath, `refs/remotes/origin/${t.branch}`, parentRef)
+          if (parentAhead === null) continue
+          rows.push({ repo: repo.name, branch: t.branch, level: 'task', parent: label, member: m.member, advice: taskSyncAdvice({ branch: t.branch, parent: w.baseRef, parentAhead, parentBehindMaster: nm?.files.length ?? 0, from: sync.from }) })
+        }
     }
   }
   return { ok: true, message: '', rows }
+}
+
+/** Where a teammate's code task stands in git (origin, as last fetched — no fetch, no API): its commits, the last one, what its parent got since. */
+export interface MateBranch {
+  commits: number
+  last: { sha: string; subject: string; at: number } | null
+  /** Commits on the parent branch the task branch does not have (a rebase / merge waiting). */
+  behind: number
+}
+
+export async function mateBranchesAction(featureId: number): Promise<Result & { branches?: Record<string, MateBranch> }> {
+  if (!on()) return OFF
+  const f = getFeature(featureId)
+  if (!f) return { ok: false, message: 'Không thấy việc.' }
+  const { lastCommit } = await import('@/lib/modules/coding/git')
+  const out: Record<string, MateBranch> = {}
+  for (const m of await readTeam(f.folder).catch(() => []))
+    for (const t of m.tasks.filter((x) => x.mode === 'code' && x.branch && x.baseRef)) {
+      const repoId = localRepoId(t.repo)
+      const repo = repoId ? getRepo(repoId) : undefined
+      if (!repo?.localPath || out[t.branch]) continue
+      const ref = `refs/remotes/origin/${t.branch}`
+      const parent = `refs/remotes/origin/${t.baseRef}`
+      const last = await lastCommit(repo.localPath, ref)
+      if (!last) continue
+      out[t.branch] = { commits: (await aheadCount(repo.localPath, parent, ref)) ?? 0, last, behind: (await aheadCount(repo.localPath, ref, parent)) ?? 0 }
+    }
+  return { ok: true, message: '', branches: out }
 }
 
 /** A read-only scan of master's new commits against this work in one repo (a new scan each time). */
@@ -3961,7 +4022,8 @@ export async function takeOverAction(featureId: number, member: string, theirId:
   const f = getFeature(featureId)
   if (!f) return { ok: false, message: 'Không thấy việc.' }
   const team = await readTeam(f.folder)
-  const t = team.find((m) => m.member === member)?.tasks.find((x) => x.id === theirId)
+  const mate = team.find((m) => m.member === member)
+  const t = mate?.tasks.find((x) => x.id === theirId)
   if (!t) return { ok: false, message: 'Không thấy task này trong file trạng thái của member (Drive chưa đồng bộ xong?).' }
   const repoId = localRepoId(t.repo)
   const fr = featureRepos(f).find((r) => r.repoId === repoId)
@@ -3976,6 +4038,8 @@ export async function takeOverAction(featureId: number, member: string, theirId:
     `Tiếp tục việc ${member} đang làm (trạng thái: ${t.state}${t.branch ? `, nhánh ${t.branch} — code đã push là điểm bắt đầu` : ''}${t.doc ? `, tài liệu ${t.doc} trong thư mục chung` : ''}).`,
     t.summary ? `Kết quả gần nhất của ${member}: ${t.summary}` : '',
     t.recent.length ? `Trao đổi gần nhất:\n${t.recent.map((r) => `- ${r.role === 'user' ? member : 'agent'}: ${r.text}`).join('\n')}` : '',
+    // They left the work: the handover their agent wrote covers the whole work, this task included.
+    mate?.left?.note ? `Bàn giao khi ${member} rời việc (agent của ${member} soạn):\n${mate.left.note}` : '',
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -4004,7 +4068,7 @@ export async function takeOverAction(featureId: number, member: string, theirId:
  * must be pushed first; tasks taken over from a teammate go back to them; the work is put away on this machine
  * (its agents stop) and the status file says who left, when and the handover note — teammates see it.
  */
-export async function leaveFeatureAction(featureId: number, note: string): Promise<Result> {
+export async function leaveFeatureAction(featureId: number, extra = ''): Promise<Result> {
   if (!on()) return OFF
   const f = getFeature(featureId)
   if (!f) return { ok: false, message: 'Không thấy việc.' }
@@ -4020,16 +4084,25 @@ export async function leaveFeatureAction(featureId: number, note: string): Promi
     if (dirty || ahead) left.push(`${t.jiraKey || t.title}: ${dirty ? `${dirty} thay đổi chưa commit` : `${ahead} commit chưa push`}`)
   }
   if (left.length) return { ok: false, message: `Còn code chưa lên origin — người làm tiếp không thấy: ${left.join(' · ')}. Commit và push trước khi rời.` }
+  // The handover is written by an agent from what this machine did (tasks, commits on origin, documents, decisions),
+  // not typed: what was changed is all in it. The member's own words only add to it.
+  let note: string
+  try {
+    const { writeHandover } = await import('@/lib/modules/coding/handover')
+    note = await writeHandover(f.id, extra)
+  } catch (err) {
+    return { ok: false, message: `Agent chưa soạn được bàn giao nên chưa rời việc: ${err instanceof Error ? err.message : String(err)}` }
+  }
   const at = new Date().toISOString()
   const { patchBasis } = await import('@/lib/modules/coding/runner')
   // Tasks taken over from a teammate: theirs again.
   for (const t of tasks.filter((x) => x.fromTeam && !x.handedBack)) patchBasis(t.id, { handedBack: { to: t.fromTeam.split(':')[0], at } })
   const steps = parseSteps(f.steps)
-  patchFeature(f.id, { status: 'archived', steps: JSON.stringify({ ...steps, left: { at, note: note.trim() } }) })
+  patchFeature(f.id, { status: 'archived', steps: JSON.stringify({ ...steps, left: { at, note } }) })
   await refreshStatus(f.id)
   revalidatePath('/m/coding')
   revalidatePath(`/m/coding/${f.id}`)
-  return { ok: true, message: 'Đã rời việc. Team thấy bạn đã rời, kèm ghi chú và các task bạn làm; bấm «Vào lại» khi cần.' }
+  return { ok: true, message: 'Đã rời việc. Team thấy bàn giao agent soạn và các task bạn làm; bấm «Vào lại» khi cần.' }
 }
 
 /** Back on a work this member left: active again here, no longer shown as left. */
@@ -4774,6 +4847,46 @@ export async function holdChangeAction(taskId: number, key: string, text: string
   revalidatePath(`/m/coding/${f.id}/mockup`)
   revalidatePath(`/m/coding/t/${taskId}`)
   return { ok: true, message: replaced.length ? 'Đã ghi nhớ (thay cho đề xuất trước của cùng màn).' : 'Đã ghi nhớ — gom xong thì gửi gộp một yêu cầu thay đổi.' }
+}
+
+/** The document changes the agent suggested in this task's replies and nobody settled, picked by message id. */
+async function pickedDocAsks(taskId: number, ids: number[]) {
+  const t = getTaskRow(taskId)
+  if (!t) return []
+  const { openDocAsks } = await import('@/lib/modules/coding/doc-asks')
+  return openDocAsks(await listTurns(taskId), toTask(t).docCrs).filter((x) => ids.includes(x.id))
+}
+
+/** «Ghi nhớ» on several suggestions at once: each goes to the held list, sent together later. No agent runs. */
+export async function holdDocAsksAction(taskId: number, ids: number[]): Promise<Result> {
+  if (!on()) return OFF
+  const asks = await pickedDocAsks(taskId, ids)
+  if (!asks.length) return { ok: false, message: 'Các đề xuất này đã được xử lý — tải lại trang.' }
+  let kept = 0
+  for (const a of asks) {
+    const r = await holdChangeAction(taskId, `msg:${a.id}`, a.text)
+    if (!r.ok) return { ok: false, message: `Đã ghi nhớ ${kept}/${asks.length}. ${r.message}` }
+    kept++
+  }
+  return { ok: true, message: `Đã ghi nhớ ${kept} đề xuất — bấm «Gửi gộp» để sửa tài liệu.` }
+}
+
+/** «Bỏ qua» suggestions the documents do not need; `back` puts one back among those waiting. */
+export async function skipDocAsksAction(taskId: number, ids: number[], back = false): Promise<Result> {
+  if (!on()) return OFF
+  const t = getTaskRow(taskId)
+  if (!t) return { ok: false, message: 'Không thấy task.' }
+  const { DOC_SKIPPED } = await import('@/lib/modules/coding/doc-asks')
+  const { patchBasis } = await import('@/lib/modules/coding/runner')
+  const keys = back ? ids.map((id) => `msg:${id}`) : (await pickedDocAsks(taskId, ids)).map((a) => `msg:${a.id}`)
+  const crs = { ...toTask(getTaskRow(taskId)!).docCrs }
+  for (const k of keys) {
+    if (!back) crs[k] = { id: DOC_SKIPPED, base: '' }
+    else if (crs[k]?.id === DOC_SKIPPED) delete crs[k]
+  }
+  patchBasis(taskId, { docCrs: crs })
+  revalidatePath(`/m/coding/t/${taskId}`)
+  return { ok: true, message: back ? 'Đã mở lại đề xuất.' : `Đã bỏ qua ${keys.length} đề xuất.` }
 }
 
 export async function heldChangesAction(featureId: number): Promise<Result & { held?: import('@/lib/modules/coding/held-changes').HeldChange[]; me?: string }> {
