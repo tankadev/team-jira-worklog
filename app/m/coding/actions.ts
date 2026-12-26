@@ -42,7 +42,7 @@ import { type TeamWork, listTeamWorks } from '@/lib/modules/coding/team-works'
 import { type DocReviewState, docReviewState, keptPoints, queueDocReview, settleKeptPoint } from '@/lib/modules/coding/doc-review'
 import { type ChangeAttachment, type ChangeRequest, UPDATE_ITEMS_TAG, setChangeApplier, updateItemsMessage, writeAgreedDecision, unreadReplies, backupDoc, backupsOf, dropBackups, listChanges, newChange, saveChange, threadsOf } from '@/lib/modules/coding/changes'
 import { docUnsettled, docsOfTask } from '@/lib/modules/coding/held-items'
-import { type TurnView, askedBy, compareDirOf, fixFromReview, reviewToFix, collectMockups, docPath, ensureCodingTicker, listTurns, refreshStatus, startReview, stopAgent, talkToAgent } from '@/lib/modules/coding/runner'
+import { type TurnView, askedBy, compareDirOf, fixFromReview, reviewToFix, collectMockups, docPath, ensureCodingTicker, inProgressLines, listTurns, refreshStatus, startReview, stopAgent, talkToAgent } from '@/lib/modules/coding/runner'
 import { type TaskView, getFeature, getTaskRow, listFeatures, insertFeature, insertMessage, insertTask, listMessages, listTasks, patchFeature, patchTask, queuedMessages, taskLinks, tasksWithQueue, toTask, updateMessage } from '@/lib/modules/coding/store'
 import { isModuleEnabled } from '@/lib/modules/state'
 import { type ServerHealth, clearDevCache, devCacheBytes, serverHealth } from '@/lib/server-health'
@@ -4040,7 +4040,9 @@ export async function analyzeAction(featureId: number): Promise<Result & { taskI
   ensureCodingTicker()
   const existing = listTasks(f.id).find((t) => t.mode === 'analyze')
   const id = existing?.id ?? insertTask({ featureId: f.id, jiraKey: f.jiraKey, title: 'Phân tích yêu cầu', mode: 'analyze', repoId: featureRepos(f)[0]?.repoId ?? f.repoId, baseRef: featureRepos(f)[0]?.baseRef ?? f.baseRef })
-  const r = await talkToAgent(id, existing ? 'Phân tích lại: đọc lại docs/refs/ (có thể có tài liệu / thông tin mới) và các repo, viết lại bản phân tích và đề xuất task.' : '')
+  // A resumed session keeps its first prompt: a half-done work gets the app's fresh read of git again.
+  const again = existing ? ['Phân tích lại: đọc lại docs/refs/ (có thể có tài liệu / thông tin mới) và các repo, viết lại bản phân tích và đề xuất task.', await inProgressLines(f)].filter(Boolean).join('\n\n') : ''
+  const r = await talkToAgent(id, again)
   revalidatePath(`/m/coding/${f.id}`)
   return { ...r, taskId: id }
 }

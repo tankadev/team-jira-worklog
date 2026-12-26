@@ -388,6 +388,21 @@ export async function commitsIn(repoPath: string, from: string, to: string, max 
   }
 }
 
+/** Commits in from..to, oldest first, each with the files it touched (the newest `max`). */
+export async function commitsWithFiles(repoPath: string, from: string, to: string, max = 60): Promise<Array<{ sha: string; date: string; subject: string; files: string[] }>> {
+  const out = await git(repoPath, ['log', '--no-merges', `--max-count=${max}`, '--name-only', '--format=%x1e%h%x09%ad%x09%s', '--date=short', `${from}..${to}`]).catch(() => '')
+  return out
+    .split('\x1e')
+    .map((c) => c.trim())
+    .filter(Boolean)
+    .map((c) => {
+      const [head, ...files] = c.split('\n')
+      const [sha, date, subject] = head.split('\t')
+      return { sha, date: date ?? '', subject: subject ?? '', files: files.map((f) => f.trim()).filter(Boolean) }
+    })
+    .reverse()
+}
+
 /** Subjects of the branch's own commits not yet in `base` (origin), oldest first — what a squash merge folds into one. */
 export async function branchSubjects(repoPath: string, branch: string, base: string): Promise<string[]> {
   const head = (await refExists(repoPath, `refs/heads/${branch}`)) ? `refs/heads/${branch}` : `refs/remotes/origin/${branch}`
