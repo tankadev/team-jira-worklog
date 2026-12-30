@@ -6405,11 +6405,14 @@ export async function retestCasesAction(taskId: number): Promise<Result> {
   const t = getTaskRow(taskId)
   if (!t) return { ok: false, message: 'Không thấy task.' }
   const tt = (await featureTesting(t.featureId)).find((x) => x.taskId === taskId)
-  const left = (tt?.cases ?? []).filter((c) => c.kind === 'auto' && c.source === 'agent' && (c.state === 'stale' || c.state === 'todo') && !c.link?.href.includes('tab=test'))
+  const left = (tt?.cases ?? []).filter((c) => c.kind === 'auto' && c.source === 'agent' && (c.state === 'stale' || c.state === 'todo' || c.state === 'fail') && !c.link?.href.includes('tab=test'))
   if (!left.length) return { ok: false, message: 'Không còn case auto nào agent cần chạy lại.' }
+  const failed = left.some((c) => c.state === 'fail')
   const text = [
-    'Code của task đã đổi sau lần bạn chạy test trước, các case auto sau cần chạy lại trên code hiện tại:',
-    left.map((c, i) => `${i + 1}. ${c.title}${c.command ? `\n   Lệnh: ${c.command}` : ''}`).join('\n'),
+    failed && !left.some((c) => c.state === 'stale')
+      ? 'Các case auto sau fail ở lần chạy trước, cần chạy lại trên code hiện tại (test chập chờn: chạy lại cả bộ; vẫn đỏ ở test ngoài phần sửa thì ghi rõ test nào, vì sao, có sẵn ở nhánh cha hay không):'
+      : 'Code của task đã đổi sau lần bạn chạy test trước, các case auto sau cần chạy lại trên code hiện tại:',
+    left.map((c, i) => `${i + 1}. ${c.title}${c.state === 'fail' ? ' (fail lần trước)' : ''}${c.command ? `\n   Lệnh: ${c.command}` : ''}`).join('\n'),
     'Chạy lại từng case (chỉ chạy test, không sửa code nếu pass). Case nào fail thì tìm nguyên nhân: lỗi ở code task này thì sửa và chạy lại; không phải thì nói rõ. Trả kết quả với `tests` và `cases` ĐẦY ĐỦ như lần trước (giữ mọi case, cả manual), cập nhật `result` của các case vừa chạy.',
   ].join('\n\n')
   const at = Math.floor(Date.now() / 1000)

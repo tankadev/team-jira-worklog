@@ -648,16 +648,18 @@ function RetestBar({ t, onChanged }: { t: TaskTesting; onChanged: () => void }) 
   if (t.state === 'merged') return null
   if (t.rerun) return <Rerunning since={t.rerun.since} count={t.rerun.count} taskId={t.taskId} />
   if (!t.coded) return null
-  const left = t.cases.filter((c) => c.kind === 'auto' && (c.state === 'stale' || c.state === 'todo'))
+  // Failed ones too: a flaky test, or one fixed by hand since, is run again without a code change to wait for.
+  const left = t.cases.filter((c) => c.kind === 'auto' && (c.state === 'stale' || c.state === 'todo' || c.state === 'fail'))
   if (!left.length) return null
   const bySdk = left.filter((c) => c.link?.href.includes('tab=test'))
   const byAgent = left.filter((c) => c.source === 'agent' && !bySdk.includes(c))
   const stale = left.some((c) => c.state === 'stale')
+  const failed = left.filter((c) => c.state === 'fail').length
   return (
     <div className="flex flex-col gap-1.5 rounded-md border border-warn/50 bg-warn-soft/40 px-3 py-2 text-[12.5px]">
       <div>
-        <b className="text-warn">{left.length} case auto cần chạy{stale ? ' lại' : ''}</b>
-        {stale ? ' — code đã đổi sau lần chạy trước (commit / sửa mới), kết quả cũ không còn tính.' : ' — chưa có kết quả.'}
+        <b className="text-warn">{left.length} case auto cần chạy{stale || failed ? ' lại' : ''}</b>
+        {stale ? ' — code đã đổi sau lần chạy trước (commit / sửa mới), kết quả cũ không còn tính.' : failed ? ` — ${failed} case fail lần trước. Test chập chờn hay lỗi đã sửa tay thì chạy lại; case không cần thì «Bỏ qua…» ghi lý do.` : ' — chưa có kết quả.'}
       </div>
       {bySdk.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
