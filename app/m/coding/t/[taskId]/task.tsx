@@ -37,7 +37,7 @@ import { fullSuitePassed, rerunNote } from '@/lib/modules/coding/test-rerun'
 import type { SdkLocalView } from '@/lib/modules/coding/sdk-local'
 import { shotLabel } from '../../shot-label'
 import { Help } from '../../help'
-import { PrQuick, TaskCases, caseCounts } from '../../testing-view'
+import { PrQuick, TaskCases, bySdkRun, caseCounts, waitRun } from '../../testing-view'
 import { DepsPanel, RequestsPanel } from '../../deps-view'
 import type { TaskTesting } from '@/lib/modules/coding/testing'
 
@@ -464,7 +464,7 @@ export function TaskScreen({ feature, initial, autoStart, back, shownTitle = '',
                     {testing ? <TaskCases t={testing} featureId={feature.id} showHeader={false} onChanged={() => void Promise.all([load(), loadTesting()])} compact /> : <LoadingPanel bare lines={4} note="Đang đọc case test…" />}
                   </section>
                   {/* The SDK's own test / build (app runs it in the worktree): under the cases it settles. */}
-                  {t.worktree && t.state !== 'merged' && <SdkLocalPanel taskId={t.id} agentRunning={running} onView={setSdk} />}
+                  {t.worktree && t.state !== 'merged' && <SdkLocalPanel taskId={t.id} agentRunning={running} casesWait={testing ? bySdkRun(waitRun(testing)).length : 0} onView={setSdk} />}
                 </div>
               )}
               <div className={tab === 'self' ? 'flex flex-col gap-4' : 'hidden'}>
@@ -3608,7 +3608,8 @@ function Approve({ task: t, review, testing, sdk, onDone, onAskFix, onGoTesting,
           warnings={[
             confirm !== 'pushOnly' && !mock && testsOk === false ? 'Agent báo còn test lỗi.' : '',
             lint === 'loading' ? 'Đang kiểm format / lint như CI (swiftformat, swiftlint…)…' : '',
-            lintView && !lintView.ok ? `Format / lint: task làm phát sinh lỗi ở ${lintView.own.join(', ')} — app sẽ không push. Nhờ agent sửa${lintView.fixable.length ? ', hoặc bấm «Tự format»' : ''}.` : '',
+            lintView && lintView.broken.length ? `Format / lint: không chạy được lệnh kiểm, chưa biết code sạch hay không — app sẽ không push. ${lintView.text}` : '',
+            lintView && lintView.own.length ? `Format / lint: task làm phát sinh lỗi ở ${lintView.own.join(', ')} — app sẽ không push. Nhờ agent sửa${lintView.fixable.length ? ', hoặc bấm «Tự format»' : ''}.` : '',
             lintView && lintView.ok && lintView.inherited.length
               ? `Format / lint: ${lintView.inherited.length} file lỗi có sẵn từ nhánh gốc (không do task): ${lintView.inherited.map((f) => f.split('/').pop()).join(', ')} — push được nhưng CI sẽ đỏ. Bấm «Tự format» để sửa (commit riêng).`
               : '',
@@ -3902,7 +3903,8 @@ function LintBox({ taskId, onChanged }: { taskId: number; onChanged: () => Promi
       <div className="flex flex-wrap items-center gap-2">
         <b>Format / lint như CI</b>
         {v && v.ok && !v.inherited.length && <span className="text-good">✓ sạch</span>}
-        {v && !v.ok && <span className="text-crit">✕ task làm phát sinh lỗi ở {v.own.length} file — chặn push</span>}
+        {v && v.own.length > 0 && <span className="text-crit">✕ task làm phát sinh lỗi ở {v.own.length} file — chặn push</span>}
+        {v && v.broken.length > 0 && <span className="text-crit">✕ không chạy được lệnh kiểm — chưa biết code sạch hay không, chặn push</span>}
         {v && v.ok && v.inherited.length > 0 && <span className="text-warn">! {v.inherited.length} file lỗi có sẵn từ nhánh gốc — CI sẽ đỏ</span>}
         <span className="ml-auto flex gap-1.5">
           {v && v.fixes.length > 0 && (
@@ -3915,9 +3917,10 @@ function LintBox({ taskId, onChanged }: { taskId: number; onChanged: () => Promi
           </button>
         </span>
       </div>
+      {v && v.broken.length > 0 && <pre className="max-h-40 overflow-auto whitespace-pre-wrap text-[11.5px] text-ink-2">{v.text}</pre>}
       {v && v.own.length > 0 && <span className="text-ink-2">Do task: {v.own.map(short).join(', ')}</span>}
       {v && v.inherited.length > 0 && <span className="text-ink-3">Có sẵn (task không đụng / không làm tệ hơn): {v.inherited.map(short).join(', ')}</span>}
-      {v && v.fixes.length > 0 && <span className="text-ink-3">«Tự format» chạy: {v.fixes.map((x) => x.split(' ').slice(0, 5).join(' ')).join(' · ')} — rồi bạn xem thay đổi và commit riêng (vd «style: format»).</span>}
+      {v && v.fixes.length > 0 && <span className="text-ink-3">«Tự format» chạy: {v.fixes.map((x) => x.replace(/^cd \S+ && /, '').split(' ').slice(0, 5).join(' ')).join(' · ')} — rồi bạn xem thay đổi và commit riêng (vd «style: format»).</span>}
       {note && <span className="text-ink-2">{note}</span>}
     </div>
   )

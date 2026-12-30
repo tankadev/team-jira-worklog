@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { getCodingConfig, syncOf } from './config'
+import { lintCommands } from './lint'
 import { hasMarkers } from './conflict-text'
 import { getRepo } from '../code-review/config'
 import { featureRepos } from './model'
@@ -11,6 +12,7 @@ import { componentsRepoIn, pinnedIn, sdkReleaseOf } from './sdk-pin'
 import { isRustSdk } from './sdk-local'
 import { contains, fetchOrigin, fileAt, changes, continueRebase, merging, rebaseStep, rebasing, skipRebaseStep, startSync, unmergedFiles, worktreeEdits } from './git'
 import { buildDirRule, resolveBasisOf } from './resolve'
+import { meetingTestsRule } from './resolve-tests'
 import { type TaskRow, getFeature, getTaskRow, insertMessage, patchTask } from './store'
 
 /**
@@ -146,7 +148,7 @@ export async function sdkPinNote(task: TaskRow, s: SyncBasis, editable = true): 
   }
 }
 
-export async function prepareSync(task: TaskRow, workdir: string): Promise<string> {
+export async function prepareSync(task: TaskRow, workdir: string, testCmd = ''): Promise<string> {
   const s = syncBasisOf(task.basis)
   if (!s) throw new Error('Task đồng bộ thiếu thông tin nhánh.')
   const sync = { target: s.target, onto: s.onto }
@@ -177,7 +179,7 @@ export async function prepareSync(task: TaskRow, workdir: string): Promise<strin
     saveSync(task.id, { sdkWarned: true })
   }
 
-  const lint = (getCodingConfig().repoTests[task.repoId]?.lint ?? '').split('\n').map((x) => x.trim()).filter(Boolean)
+  const lint = lintCommands(task.repoId, workdir)
   const sides =
     s.op === 'rebase'
       ? `Đang rebase: HEAD (ours, stage 2) = \`origin/${s.onto}\` cộng các commit của nhánh đã áp lại trước đó; phía kia (theirs, stage 3) = commit ${step ? `${step.n}/${step.total} \`${step.sha.slice(0, 10)}\` «${step.subject}»` : ''} của nhánh \`${s.target}\` đang được áp lại lên code mới.`
@@ -201,7 +203,7 @@ export async function prepareSync(task: TaskRow, workdir: string): Promise<strin
     // takes long — the build is run once, on the last commit.
     step && step.n < step.total
       ? `5. Kiểm: bước ${step.n}/${step.total} — CHƯA build (còn ${step.total - step.n} commit sau sẽ đổi code tiếp). Đọc lại các file đã gộp cho đúng cú pháp và đủ ý hai phía; build một lần ở bước cuối.${lint.length ? ` Lệnh format / lint của CI (chạy riêng từng lệnh, chỉ trên file conflict): ${lint.map((l) => `\`${l}\``).join(' · ')}.` : ''}`
-      : `5. Kiểm: build / compile được thì chạy (không cần cả bộ test). ${buildDirRule(workdir)} Lỗi build / lint đã có sẵn ở \`origin/${s.onto}\` (không do nhánh) thì ghi rõ, không sửa.${lint.length ? ` Lệnh format / lint của CI (chạy riêng từng lệnh, chỉ sửa trong file conflict): ${lint.map((l) => `\`${l}\``).join(' · ')}.` : ''} Chỉ báo bị chặn quyền khi đã chạy thử và bị từ chối thật.`,
+      : `5. Kiểm: build / compile được thì chạy. ${buildDirRule(workdir)} Lỗi build / lint đã có sẵn ở \`origin/${s.onto}\` (không do nhánh) thì ghi rõ, không sửa.${lint.length ? ` Lệnh format / lint của CI (chạy riêng từng lệnh, chỉ sửa trong file conflict): ${lint.map((l) => `\`${l}\``).join(' · ')}.` : ''} Chỉ báo bị chặn quyền khi đã chạy thử và bị từ chối thật.\n   ${await meetingTestsRule(workdir, s.startSha, `refs/remotes/origin/${s.onto}`, testCmd)}`,
     sdkNote.prompt,
     '6. Kết quả theo schema: status `done` khi mọi file của bước này hết conflict; `question` khi không đoán được nên giữ cách nào (nêu 2 phương án). `resolutions`: một mục cho MỖI file conflict (và file sửa thêm, state `extra`) — conflict gì, gộp ra sao, chỗ nên xem kỹ. `impact`: `none` khi chỉ ghép nguyên văn, `behavior` khi đổi hành vi so với một phía (ở đâu, nên test gì). `summary` tiếng Việt, ngắn. `commits`, `cases` để rỗng.',
   ]
