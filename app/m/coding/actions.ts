@@ -3169,7 +3169,9 @@ export interface EnvRow {
    * merging it in would conflict (a merge tried in memory; null = not checked), and the resolve branch the rules
    * name for it with the app's resolve task, if one was made.
    */
-  envs: Array<{ branch: string; has: boolean | null; conflicts?: string[] | null; resolve?: { branch: string; taskId: number | null; state: string } }>
+  /** resolve.again: the last resolve task merged and its branch was deleted, yet the branch conflicts again (new
+   *  commits on either side) — a new round on the same branch name; dropped: that earlier branch is gone (else it goes first). */
+  envs: Array<{ branch: string; has: boolean | null; conflicts?: string[] | null; resolve?: { branch: string; taskId: number | null; state: string; again?: boolean; dropped?: boolean } }>
   /** A work split per parent task: whose branch this is (released on its own). */
   parent?: { key: string; title: string; kind: string }
 }
@@ -3227,10 +3229,11 @@ export async function envAction(featureId: number): Promise<Result & { rows?: En
         e.conflicts = m ? m.files : null
         const adv = resolveAdvice(fr.baseRef, env, [f.jiraKey])
         if (adv.kind === 'branch') {
-          const rt = listTasks(f.id).find((t) => t.mode === 'resolve' && t.repoId === repo.id && t.branch === adv.branch)
+          const rt = resolveTaskOf(f.id, repo.id, adv.branch)
           // An agent that stopped on purpose (waiting on the user) is not a failure.
           const blocked = rt?.state === 'failed' && /"status":"blocked"/.test(getTaskRow(rt.id)?.result ?? '')
-          if (rt || e.conflicts?.length) e.resolve = { branch: adv.branch, taskId: rt?.id ?? null, state: blocked ? 'blocked' : (rt?.state ?? '') }
+          const again = rt?.state === 'merged' && Boolean(e.conflicts?.length)
+          if (rt || e.conflicts?.length) e.resolve = { branch: adv.branch, taskId: rt?.id ?? null, state: blocked ? 'blocked' : (rt?.state ?? ''), ...(again ? { again, dropped: resolveDropped(rt.id) } : {}) }
         }
       }
       envs.push(e)
@@ -6546,8 +6549,26 @@ export async function envConflictAction(featureId: number, repoId: string, base:
   if (!p) return { ok: false, message: `Không thử merge được ${base} vào ${env} (thiếu nhánh trên origin? bấm «Kiểm tra lại»).` }
   const adv = resolveAdvice(base, env, [f.jiraKey])
   const branch = adv.kind === 'branch' ? adv.branch : ''
-  const taskId = branch ? (listTasks(f.id).find((t) => t.mode === 'resolve' && t.repoId === repoId && t.branch === branch)?.id ?? null) : null
+  // A merged round is history: the conflict shown now is a new one, for a new round.
+  const rt = branch ? resolveTaskOf(f.id, repoId, branch) : undefined
+  const taskId = rt && rt.state !== 'merged' ? rt.id : null
   return { ok: true, message: '', data: { files: p.files, branch, note: adv.note, taskId } }
+}
+
+/** A work's resolve task on a branch: the latest round (an earlier one merged, its branch deleted, then conflicts came back). */
+function resolveTaskOf(featureId: number, repoId: string, branch: string) {
+  return listTasks(featureId)
+    .filter((t) => t.mode === 'resolve' && t.repoId === repoId && t.branch === branch)
+    .at(-1)
+}
+
+/** The resolve task's branch was deleted after its PR merged (the rule) — the name is free for a new round. */
+function resolveDropped(taskId: number): boolean {
+  try {
+    return Boolean((JSON.parse(getTaskRow(taskId)?.basis || '{}') as { resolve?: { dropped?: string } }).resolve?.dropped)
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -6564,14 +6585,22 @@ export async function startResolveAction(featureId: number, repoId: string, base
   const adv = resolveAdvice(base, env, [f.jiraKey])
   if (adv.kind !== 'branch') return { ok: false, message: adv.note }
   if (resolveEnvOf(adv.branch, taskPrefixesOf(getCodingConfig(), repoId)) !== env) return { ok: false, message: `Nhánh "${adv.branch}" không đúng dạng nhánh resolve module được tạo.` }
-  let id = listTasks(f.id).find((t) => t.mode === 'resolve' && t.repoId === repoId && t.branch === adv.branch)?.id
+  // The round in progress goes on; a merged one is history — conflicts back (new commits) make a new round.
+  const prev = resolveTaskOf(f.id, repoId, adv.branch)
+  let id = prev && prev.state !== 'merged' ? prev.id : undefined
   if (!id) {
     await fetchOrigin(repo.localPath).catch(() => {})
+    if (prev) {
+      // Same branch name again: only once the earlier branch is gone, here and on origin (never reuse its commits).
+      const left = [(await refExists(repo.localPath, `refs/heads/${adv.branch}`)) ? 'trên máy' : '', (await refExists(repo.localPath, `refs/remotes/origin/${adv.branch}`)) ? 'trên origin' : ''].filter(Boolean)
+      if (left.length) return { ok: false, message: `Nhánh ${adv.branch} của lượt resolve trước (task #${prev.id}, đã merge) vẫn còn ${left.join(' và ')} — mở task đó, bấm «Xoá nhánh resolve» rồi resolve lại.` }
+    }
     const m = await mergeConflicts(repo.localPath, `refs/remotes/origin/${env}`, `refs/remotes/origin/${base}`)
     if (!m) return { ok: false, message: `Không thử merge được ${base} vào ${env}.` }
     if (!m.files.length) return { ok: false, message: `${base} không còn conflict với ${env} — tạo PR thẳng, không cần nhánh resolve.` }
-    id = insertTask({ featureId: f.id, jiraKey: f.jiraKey, title: `Resolve conflict → ${env}`, mode: 'resolve', repoId, baseRef: base, branch: adv.branch })
-    insertMessage({ taskId: id, role: 'app', body: `Tạo task resolve: nhánh ${adv.branch} tách từ origin/${base}, merge origin/${env} vào (${m.files.length} file conflict: ${m.files.slice(0, 8).join(', ')}${m.files.length > 8 ? '…' : ''}) rồi agent sửa conflict. Commit merge và push chờ bạn duyệt.`, state: 'done' })
+    const round = listTasks(f.id).filter((t) => t.mode === 'resolve' && t.repoId === repoId && t.branch === adv.branch).length + 1
+    id = insertTask({ featureId: f.id, jiraKey: f.jiraKey, title: `Resolve conflict → ${env}${round > 1 ? ` (lượt ${round})` : ''}`, mode: 'resolve', repoId, baseRef: base, branch: adv.branch })
+    insertMessage({ taskId: id, role: 'app', body: `Tạo task resolve${prev ? ` lượt ${round} (lượt trước: task #${prev.id}, đã merge — nhánh cha có commit mới nên lại conflict)` : ''}: nhánh ${adv.branch} tách từ origin/${base}, merge origin/${env} vào (${m.files.length} file conflict: ${m.files.slice(0, 8).join(', ')}${m.files.length > 8 ? '…' : ''}) rồi agent sửa conflict. Commit merge và push chờ bạn duyệt.`, state: 'done' })
   }
   const r = await talkToAgent(id, '', true)
   return { ...r, taskId: id }

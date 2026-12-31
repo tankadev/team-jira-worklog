@@ -326,6 +326,17 @@ export function FeatureView({
               ))}
             </div>
           )}
+          {/* What this step waits on the user for: the same lines as «Việc của bạn» at the top, here where the step's ⚠ points. */}
+          {chain.some((c) => c.kind === 'act' && c.step === step) && (
+            <div className="flex flex-col gap-1.5 rounded-[9px] border border-crit/40 bg-crit-soft px-4 py-2.5">
+              <span className="text-[13px] font-semibold text-crit">Bước này chờ bạn — {chain.filter((c) => c.kind === 'act' && c.step === step).length} việc</span>
+              {chain
+                .filter((c) => c.kind === 'act' && c.step === step)
+                .map((c) => (
+                  <ChainAct key={`${c.taskId}-${c.what}`} item={c} />
+                ))}
+            </div>
+          )}
           {blockers.length > 0 ? (
             <div className="flex flex-col gap-2 rounded-[9px] border border-warn/40 bg-warn-soft px-4 py-3 text-[13px]">
               <span className="font-semibold">Chưa tới bước này — các bước trước chưa xong:</span>

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useState, useTransition } from 'react'
 
 import type { ConflictHunk } from '@/lib/modules/coding/conflict-text'
-import { BTN_PRI, CopyButton } from '../../code-review/ui'
+import { BTN, BTN_PRI, CopyButton } from '../../code-review/ui'
 import { type EnvRow, envConflictAction, startResolveAction } from '../actions'
 import { ConfirmDialog } from '../confirm'
 import { Help } from '../help'
@@ -50,7 +50,8 @@ const TONE_TEXT: Record<string, string> = { good: 'text-good', warn: 'text-warn'
  * under it the environment picked — what collides, file by file, and the rules' resolve branch handed to an agent.
  */
 export function EnvPipeline({ featureId, row, labels }: { featureId: number; row: EnvRow; labels: Record<string, string> }) {
-  const firstConflict = row.envs.find((e) => e.conflicts?.length && !(e.resolve?.taskId && e.resolve.state === 'merged'))?.branch ?? ''
+  // A merged resolve round with conflicts still there is a new conflict (`again`): shown too.
+  const firstConflict = row.envs.find((e) => e.conflicts?.length && (e.resolve?.state !== 'merged' || e.resolve.again))?.branch ?? ''
   const [pick, setPick] = useState(firstConflict)
   const picked = row.envs.find((e) => e.branch === pick)
   return (
@@ -75,7 +76,9 @@ export function EnvPipeline({ featureId, row, labels }: { featureId: number; row
                   <span aria-hidden>{s.icon}</span>
                   {s.text}
                 </span>
-                {e.resolve?.taskId ? (
+                {e.resolve?.again ? (
+                  <span className="truncate text-[11.5px] text-warn">Đã resolve 1 lượt · có conflict mới</span>
+                ) : e.resolve?.taskId ? (
                   <span className="truncate text-[11.5px] text-accent-ink">Task resolve · {RESOLVE_STATE[e.resolve.state] ?? e.resolve.state}</span>
                 ) : clickable ? (
                   <span className="text-[11.5px] text-ink-3">{active ? 'Đang xem ↓' : 'Bấm để xem'}</span>
@@ -120,7 +123,10 @@ function ConflictDetail({ featureId, repoId, base, env, label }: { featureId: nu
       setAsk(false)
     })
   const branch = detail?.branch || env.resolve?.branch || ''
-  const taskId = env.resolve?.taskId ?? detail?.taskId ?? null
+  // The last round merged and the branch conflicts again: that task is history (a link), a new round is offered.
+  const again = Boolean(env.resolve?.again)
+  const prevId = again ? env.resolve?.taskId ?? null : null
+  const taskId = again ? null : (env.resolve?.taskId ?? detail?.taskId ?? null)
 
   return (
     <section className="flex flex-col gap-3 rounded-[10px] border border-warn/40 bg-surface p-3">
@@ -138,10 +144,17 @@ function ConflictDetail({ featureId, repoId, base, env, label }: { featureId: nu
             </Link>
           ) : conflicts.length ? (
             <>
-              <button type="button" className={BTN_PRI} disabled={busy} onClick={() => setAsk(true)}>
-                Tạo nhánh resolve & giao agent…
+              {prevId && (
+                <Link href={`/m/coding/t/${prevId}`} className={BTN}>
+                  Lượt trước →
+                </Link>
+              )}
+              <button type="button" className={BTN_PRI} disabled={busy || (again && !env.resolve?.dropped)} onClick={() => setAsk(true)}>
+                {again ? 'Resolve lại & giao agent…' : 'Tạo nhánh resolve & giao agent…'}
               </button>
-              <Help text={`Theo quy tắc: tách ${branch || '<team>/resolve/<MÃ>_<đích>'} từ ${base}, merge ${env.branch} vào đó (không merge ${env.branch} vào nhánh gốc), agent sửa conflict. Commit merge, push và PR vẫn chờ bạn. Một lượt agent, tốn token.`} />
+              <Help
+                text={`${again ? `Lượt resolve trước (task #${prevId}) đã merge, nhưng sau đó nhánh cha hoặc ${env.branch} có commit mới nên lại conflict. Lượt mới là một task resolve mới, cùng tên nhánh (nhánh cũ đã xoá). ` : ''}Theo quy tắc: tách ${branch || '<team>/resolve/<MÃ>_<đích>'} từ ${base}, merge ${env.branch} vào đó (không merge ${env.branch} vào nhánh gốc), agent sửa conflict. Commit merge, push và PR vẫn chờ bạn. Một lượt agent, tốn token.`}
+              />
             </>
           ) : null}
         </div>
@@ -152,7 +165,7 @@ function ConflictDetail({ featureId, repoId, base, env, label }: { featureId: nu
           <span className="text-ink-3">Nhánh resolve</span>
           <span className="font-mono text-ink">{branch}</span>
           <CopyButton text={branch} />
-          {env.resolve?.taskId && <span className="ml-auto text-ink-3">{RESOLVE_STATE[env.resolve.state] ?? env.resolve.state}</span>}
+          {env.resolve?.taskId && <span className="ml-auto text-ink-3">{again ? `lượt trước đã merge${env.resolve.dropped ? ', nhánh đã xoá' : ''}` : (RESOLVE_STATE[env.resolve.state] ?? env.resolve.state)}</span>}
         </div>
       )}
 
@@ -177,6 +190,12 @@ function ConflictDetail({ featureId, repoId, base, env, label }: { featureId: nu
           </ul>
         ))}
 
+      {again && !env.resolve?.dropped && (
+        <p className="text-[12px] text-warn">
+          Nhánh {branch} của lượt trước chưa xoá — mở «Lượt trước», bấm «Xoá nhánh resolve» rồi resolve lại.
+        </p>
+      )}
+
       {detail?.note && <p className="text-[12px] text-ink-3">{detail.note}</p>}
       {msg && detail && <span className="text-[12px] text-crit">{msg}</span>}
 
@@ -184,6 +203,7 @@ function ConflictDetail({ featureId, repoId, base, env, label }: { featureId: nu
         <ConfirmDialog
           title={`Resolve conflict với ${label}`}
           rows={[
+            ...(prevId ? [{ label: 'Lượt trước', value: `task #${prevId} — đã merge, nhánh đã xoá` }] : []),
             { label: 'Nhánh mới', value: branch },
             { label: 'Tách từ', value: `origin/${base}` },
             { label: 'Merge vào', value: `origin/${env.branch} (git merge --no-commit, để lại conflict cho agent)` },
