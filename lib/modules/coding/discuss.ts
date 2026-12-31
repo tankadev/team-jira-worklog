@@ -235,10 +235,25 @@ function contextBlock(taskId: number, codeNote: string, workdir: string): string
     `- Việc: ${f.jiraKey} ${f.title} (${kind}). Thư mục chung: ${f.folder || '(chưa có)'} — docs/ là tài liệu (mô tả chức năng, TDD), docs/refs/ tài liệu đính kèm, docs/mockups/ ảnh mockup, decisions/ các quyết định.`,
     `- Task #${t.id}: ${t.jiraKey} ${t.title} · ${t.mode}${t.uiMockup ? ' (UI mockup)' : ''} · repo ${repo?.name ?? t.repoId} · trạng thái «${TASK_STATE_LABEL[t.state as TaskState] ?? t.state}»${t.branch ? ` · nhánh ${t.branch}` : ''}.`,
     `- Code đang đọc được (thư mục làm việc ${workdir}): ${codeNote}.`,
+    gitHint(row, f, workdir),
     t.result?.summary ? `- Agent của task báo lần cuối: ${clip(t.result.summary, 2_000)}` : '',
     lastAgent?.body && !t.result?.summary ? `- Lượt cuối của agent: ${clip(lastAgent.body, 2_000)}` : '',
   ]
   return lines.filter(Boolean).join('\n')
+}
+
+/**
+ * How to read the task's change with the git commands its tools allow: run in the working folder, one per call.
+ * `git -C <dir> …` and chained commands (`;`, `&&`, a pipe, `echo`) match no allowed prefix and are refused.
+ */
+function gitHint(row: NonNullable<ReturnType<typeof getTaskRow>>, f: NonNullable<ReturnType<typeof getFeature>>, workdir: string): string {
+  const rules = 'Lệnh git: chạy ngay trong thư mục làm việc, MỖI LẦN GỌI MỘT LỆNH — không `git -C <thư mục>`, không nối lệnh bằng `;` / `&&` / `|`, không `echo` (các dạng đó bị từ chối). Được: git status / diff / log / show / ls-files / grep / blame.'
+  if (!row.worktree || row.worktree !== workdir) return `- ${rules}`
+  const base = `origin/${taskScope(row, f).base}`
+  return [
+    `- ${rules}`,
+    `  Thay đổi của nhánh so với nhánh cha ${base}: \`git log --oneline ${base}..HEAD\` (commit của task), \`git diff --stat ${base}...HEAD\`, \`git diff ${base}...HEAD -- <file>\`; chưa commit: \`git status --short\`, \`git diff\`.`,
+  ].join('\n')
 }
 
 const RULES = `Bạn đang TRAO ĐỔI với người làm về một task trong module Coding (như chat trong Claude desktop). Tách biệt với agent làm task: agent đó không đọc cuộc trao đổi này.
