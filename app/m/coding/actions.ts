@@ -2898,10 +2898,24 @@ export interface PrThread {
   bodyVi: string
   /** A Code review point posted here that the user skipped («Bỏ qua») in that module. */
   skipped: boolean
+  /** Handed to the agent's turn running (or waiting) now. */
+  working: boolean
+  /** Handed to the agent before (by the app's PR check or a click). */
+  handed: boolean
+  /** What the agent's last turn made of it: fixed / not fixed (why) / a question for the user, and the reply drafted. */
+  agent: { action: 'fixed' | 'wontfix' | 'question'; note: string; reply: string } | null
+}
+
+/** Where the app's PR check stands for a task: when it last read the PR, and the comments the running turn has. */
+export interface PrWatch {
+  /** Unix seconds of the app's last PR check (every 3 minutes while the PR is open), 0 = not yet. */
+  polledAt: number
+  /** An agent turn is running or waiting in line. */
+  busy: boolean
 }
 
 /** Unresolved threads on the task's PR, read from GitHub now (GET only). */
-export async function prCommentsAction(taskId: number): Promise<Result & { pr?: TaskPr | null; threads?: PrThread[] }> {
+export async function prCommentsAction(taskId: number): Promise<Result & { pr?: TaskPr | null; threads?: PrThread[]; watch?: PrWatch }> {
   if (!on()) return OFF
   const t = getTaskRow(taskId)
   const f = t ? getFeature(t.featureId) : undefined
@@ -2925,12 +2939,31 @@ export async function prCommentsAction(taskId: number): Promise<Result & { pr?: 
         answered: th.comments.slice(1).some((c) => c.author === d.viewer),
         bodyVi: '',
         skipped: false,
+        working: false,
+        handed: false,
+        agent: null as PrThread['agent'],
       }))
     const skipped = await skippedPoints(taskId)
     for (const th of threads) th.skipped = skipped.has(th.commentId)
     const { cachedVi } = await import('@/lib/modules/coding/translate')
     cachedVi(threads.map((th) => th.body)).forEach((v, i) => (threads[i].bodyVi = v))
-    return { ok: true, message: '', pr, threads }
+    // The agent's side, from the local DB: which comments it has, what its last turn said of each.
+    let b: { prAuto?: number[]; prWorking?: { at: number; ids: number[] }; prPolledAt?: number } = {}
+    try {
+      b = JSON.parse(getTaskRow(taskId)?.basis || '{}')
+    } catch {
+      /* none */
+    }
+    const busy = queuedMessages(taskId).length > 0 || listMessages(taskId).some((m) => m.role === 'agent' && m.state === 'running')
+    const replies = new Map((toTask(t).result?.replies ?? []).map((x) => [x.commentId, x]))
+    for (const th of threads) {
+      const rep = replies.get(th.commentId)
+      // A turn handed these and has not answered since: still being worked on.
+      th.working = busy && Boolean(b.prWorking?.ids.includes(th.commentId))
+      th.handed = th.working || Boolean(rep) || Boolean(b.prAuto?.includes(th.commentId)) || Boolean(b.prWorking?.ids.includes(th.commentId))
+      th.agent = rep ? { action: rep.action, note: rep.noteVi || rep.pointVi || '', reply: rep.reply } : null
+    }
+    return { ok: true, message: '', pr, threads, watch: { polledAt: b.prPolledAt ?? 0, busy } }
   } catch (err) {
     return { ok: false, message: (err as Error).message }
   }
@@ -2948,10 +2981,13 @@ export async function fixCommentsAction(taskId: number, commentIds: number[]): P
     .map((th) => `- comment_id ${th.commentId} · ${th.author}${th.bot ? ' (bot)' : ''} · ${th.path ? `\`${th.path}${th.line ? `:${th.line}` : ''}\`` : 'chung'}\n  ${th.body.replace(/\n/g, '\n  ').slice(0, 2000)}`)
     .join('\n')
   ensureCodingTicker()
-  return talkToAgent(
+  const res = await talkToAgent(
     taskId,
     `Comment trên PR #${r.pr.number} cần xử lý:\n\n${list}\n\n${JUDGE_RULE(lang)}${getTaskRow(taskId)?.uiMockup ? MOCKUP_PR_RULE(lang) : ''}`,
   )
+  // Which comments the turn has: shown «agent đang xử lý» on the PR panel until it ends.
+  if (res.ok) (await import('@/lib/modules/coding/runner')).patchBasis(taskId, { prWorking: { at: Math.floor(Date.now() / 1000), ids: pick.map((th) => th.commentId) } })
+  return res
 }
 
 /** Vietnamese for the unresolved PR comments (Copilot writes English): one Haiku call, kept by content. */
@@ -3047,10 +3083,12 @@ export async function fixFindingsAction(taskId: number, only?: { findings: numbe
     ...findings.map((x) => `- comment_id ${x.ghCommentId ?? -x.id} · Code review vòng ${pts!.round} [${x.severity}] ${x.title} · ${x.file ? `\`${x.file}${x.line ? `:${x.line}` : ''}\`` : 'chung'}\n  ${x.body.replace(/\n/g, '\n  ').slice(0, 2000)}`),
   ].join('\n')
   ensureCodingTicker()
-  return talkToAgent(
+  const res = await talkToAgent(
     taskId,
     `Review của ${reviewWord(scope.repo)} #${c.pr?.number ?? pts?.pr ?? ''} cần xử lý (${forgeOf(scope.repo) === 'github' ? 'comment trên GitHub — Copilot / người — và ' : 'comment trên GitLab và '}điểm của module Code review):\n\n${list}\n\n${JUDGE_RULE(lang)}\nComment của Copilot: \`wontfix\` hay \`fixed\` thì câu trả lời viết để gửi lại cho Copilot trong thread (ngắn, dẫn chứng).${t.uiMockup ? MOCKUP_PR_RULE(lang) : ''}`,
   )
+  if (res.ok && threads.length) (await import('@/lib/modules/coding/runner')).patchBasis(taskId, { prWorking: { at: Math.floor(Date.now() / 1000), ids: threads.map((th) => th.commentId) } })
+  return res
 }
 
 /**

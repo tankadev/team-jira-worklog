@@ -34,6 +34,7 @@ export function Discuss({
   onNeedsBranch,
   agentRunning = false,
   onRan,
+  draft = null,
 }: {
   taskId: number
   switcher: React.ReactNode
@@ -43,6 +44,8 @@ export function Discuss({
   /** The task's agent is at work (or waiting in line): a proposal it would carry out waits until it is done. */
   agentRunning?: boolean
   onRan: () => Promise<void>
+  /** Text put in the box from elsewhere on the page (a review comment to ask about); `n` changes on each new one. */
+  draft?: { text: string; n: number } | null
 }) {
   const [list, setList] = useState<DiscussView[] | null>(null)
   const [text, setText] = useState('')
@@ -56,6 +59,17 @@ export function Discuss({
   const pickRef = useRef<HTMLInputElement>(null)
   const end = useRef<HTMLDivElement>(null)
 
+  useEffect(() => {
+    if (!draft?.text) return
+    setText(draft.text)
+    setTimeout(() => {
+      const el = box.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(el.value.length, el.value.length)
+      el.scrollTop = el.scrollHeight
+    }, 60)
+  }, [draft?.n, draft?.text])
   const load = useCallback(async () => setList(await discussAction(taskId)), [taskId])
   useEffect(() => {
     void load()

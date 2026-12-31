@@ -1252,6 +1252,8 @@ async function tickPrComments(): Promise<void> {
       // Busy (a turn, a review or messages waiting): next time.
       if (preparing.has(t.id) || queuedMessages(t.id).length || listMessages(t.id).some((m) => (m.role === 'agent' || m.role === 'review') && m.state === 'running')) continue
       const c = await prCommentsAction(t.id).catch(() => null)
+      // When the PR was last read: the task page says how fresh its comment list is.
+      if (c?.ok) patchBasis(t.id, { prPolledAt: Math.floor(now / 1000) })
       if (!c?.ok || !c.pr || c.pr.state !== 'open') continue
       const row = getTaskRow(t.id)
       let handled: number[] = []
