@@ -256,6 +256,32 @@ function gitHint(row: NonNullable<ReturnType<typeof getTaskRow>>, f: NonNullable
   ].join('\n')
 }
 
+/**
+ * The task's PR / MR as the forge has it now — the chat's tools have no `gh` (GitHub reads go through the app's
+ * cached client), so its title, state and description come from here. One cached read per message sent, none on a
+ * render or a poll; the description is written to a file the chat reads.
+ */
+async function prBlock(taskId: number): Promise<string> {
+  const t = getTaskRow(taskId)
+  const f = t ? getFeature(t.featureId) : undefined
+  if (!t || !f || t.mode !== 'code' || !t.branch) return ''
+  const repo = taskScope(t, f).repo
+  const { forgeOf, reviewWord } = await import('../forge')
+  if (!repo || !forgeOf(repo)) return ''
+  const { syncTaskPrSoft } = await import('./pr')
+  const { pr } = await syncTaskPrSoft(taskId)
+  const word = reviewWord(repo)
+  if (!pr) return `- ${word} của nhánh: chưa có (app đọc ${word} giùm — không cần \`gh\`).`
+  const { getPull } = await import('../forge/review')
+  const d = await getPull(repo, pr.number)
+  const dir = taskDiscussDir(taskId)
+  await fs.mkdir(dir, { recursive: true })
+  const file = path.join(dir, `pr-${pr.number}.md`)
+  await fs.writeFile(file, `# ${d.title}\n\n${d.body || '(mô tả trống)'}\n`)
+  const state = pr.merged ? 'đã merge' : pr.state === 'open' ? (pr.draft ? 'mở · Draft' : 'mở') : 'đã đóng'
+  return `- ${word} #${pr.number} (${state}): ${pr.title} — ${pr.url}. Tiêu đề và mô tả hiện tại trên ${word} (app vừa đọc, \`gh\` không có trong phiên này): ${file}. Comment review xem ở trang task.`
+}
+
 const RULES = `Bạn đang TRAO ĐỔI với người làm về một task trong module Coding (như chat trong Claude desktop). Tách biệt với agent làm task: agent đó không đọc cuộc trao đổi này.
 - Chỉ đọc: đọc code, tài liệu, file đính kèm (ảnh: dùng Read để xem), git log / diff. Không sửa file, không đổi git.
 - Trả lời tiếng Việt, gọn, đúng câu hỏi; dẫn file:dòng khi nói về code. Không chắc thì nói không chắc và đọc thêm.
@@ -315,9 +341,11 @@ export async function sendDiscuss(taskId: number, text: string, files: DiscussFi
   if (!resume) await setBasis(taskId, { discussSession: '', discussWorkdir: ws.workdir, discussAccount: account })
 
   const ask = [body || '(chỉ gửi file đính kèm — xem và nói bạn thấy gì liên quan tới task)', filesBlock(taskId, files)].filter(Boolean).join('\n\n')
+  const pr = await prBlock(taskId).catch(() => '')
+  const ctx = [contextBlock(taskId, ws.codeNote, ws.workdir), pr].filter(Boolean).join('\n')
   const prompt = resume
-    ? `${ask}\n\n(Bối cảnh hiện tại của task:\n${contextBlock(taskId, ws.codeNote, ws.workdir)})`
-    : [RULES, `Bối cảnh:\n${contextBlock(taskId, ws.codeNote, ws.workdir)}`, recap(taskId, userId), `Người dùng nói:\n${ask}`].filter(Boolean).join('\n\n')
+    ? `${ask}\n\n(Bối cảnh hiện tại của task:\n${ctx})`
+    : [RULES, `Bối cảnh:\n${ctx}`, recap(taskId, userId), `Người dùng nói:\n${ask}`].filter(Boolean).join('\n\n')
 
   await fs.mkdir(LOG_DIR, { recursive: true })
   const logPath = path.join(LOG_DIR, `t${taskId}-d${replyId}.jsonl`)
